@@ -598,6 +598,8 @@ set(CORE_SOURCES
     src/task/TaskReportService.cpp
     src/task/TaskType.cpp
     src/task/TaskFormat.cpp
+    src/task/TaskReportKey.cpp
+    src/task/AutoStepRow.cpp
     src/service/ConfigService.cpp
     src/service/SubscriptionService.cpp
     src/service/ProxyListService.cpp
@@ -704,10 +706,53 @@ if(NOT NanoSVG_FOUND)
     message(STATUS "NanoSVG not found - wxWidgets will not be available")
 endif()
 
-find_package(wxWidgets CONFIG QUIET
-    PATHS "${WX_VCPKG_DIR}/share/wxwidgets"
-    NO_DEFAULT_PATH
-)
+# Local (source-built) wx: point WX_CONFIG_DIR at the directory that contains
+# wxWidgetsConfig.cmake (e.g. <prefix>/lib/cmake/wxWidgets-3.3) and, when the
+# install layout differs from vcpkg, WX_INCLUDE_DIR / WX_SETUP_INCLUDE_DIR.
+# Leaving WX_CONFIG_DIR empty keeps the vcpkg lookup below.
+set(WX_CONFIG_DIR "" CACHE PATH "Explicit wxWidgets CMake config dir (local/source build)")
+set(WX_CONFIG_LIB_DIR "" CACHE STRING "wx source-install lib subdir relative to the config dir (e.g. gcc_x64_lib); empty for vcpkg layout")
+set(WX_INCLUDE_DIR "" CACHE PATH "wxWidgets header root (contains wx/wx.h)")
+set(WX_SETUP_INCLUDE_DIR "" CACHE PATH "dir containing wx/setup.h (defaults to WX_INCLUDE_DIR)")
+if("${WX_INCLUDE_DIR}" STREQUAL "")
+    set(WX_INCLUDE_DIR "${WX_VCPKG_DIR}/include")
+endif()
+if("${WX_SETUP_INCLUDE_DIR}" STREQUAL "")
+    set(WX_SETUP_INCLUDE_DIR "${WX_INCLUDE_DIR}")
+endif()
+
+if(NOT "${WX_CONFIG_DIR}" STREQUAL "")
+    # A source install keeps the imported-targets file in a compiler-specific
+    # subdir (lib/cmake/wxWidgets-3.3/gcc_x64_lib/). wx's Config only finds it
+    # when its platform-dir probe succeeds, which depends on generator/compiler
+    # detection state. WX_CONFIG_LIB_DIR lets the caller name that subdir
+    # explicitly; a tiny shim in the build tree pre-seeds wxPLATFORM_LIB_DIR.
+    if(NOT "${WX_CONFIG_LIB_DIR}" STREQUAL "")
+        set(_wx_cfg_shim "${CMAKE_BINARY_DIR}/wx-config-shim")
+        file(MAKE_DIRECTORY "${_wx_cfg_shim}")
+        file(WRITE "${_wx_cfg_shim}/wxWidgetsConfig.cmake"
+"set(wxWidgets_USE_STATIC ON)\n"
+"set(wxPLATFORM_LIB_DIR \"/${WX_CONFIG_LIB_DIR}\")\n"
+"include(\"${WX_CONFIG_DIR}/wxWidgetsConfig.cmake\")\n")
+        # Let find_package read the real version (AbiGuard/UI tests report it).
+        if(EXISTS "${WX_CONFIG_DIR}/wxWidgetsConfigVersion.cmake")
+            configure_file("${WX_CONFIG_DIR}/wxWidgetsConfigVersion.cmake"
+                           "${_wx_cfg_shim}/wxWidgetsConfigVersion.cmake" COPYONLY)
+        endif()
+        set(_wx_cfg_search "${_wx_cfg_shim}")
+    else()
+        set(_wx_cfg_search "${WX_CONFIG_DIR}")
+    endif()
+    message(STATUS "[wx] using LOCAL config: ${WX_CONFIG_DIR} (lib dir: '${WX_CONFIG_LIB_DIR}')")
+    unset(wxWidgets_DIR CACHE)
+    find_package(wxWidgets CONFIG QUIET
+        PATHS "${_wx_cfg_search}"
+        NO_DEFAULT_PATH)
+else()
+    find_package(wxWidgets CONFIG QUIET
+        PATHS "${WX_VCPKG_DIR}/share/wxwidgets"
+        NO_DEFAULT_PATH)
+endif()
 
 if(wxWidgets_FOUND)
     message(STATUS "wxWidgets found: ${wxWidgets_VERSION}")
@@ -813,8 +858,15 @@ add_dependencies(validproxy update_version_h)
         wx::wxnet
     )
 
-    # Add include directory for wx headers (dynamic variant headers)
-    target_include_directories(validproxy PRIVATE "${WX_VCPKG_DIR}/include")
+    # wx headers (vcpkg layout or a local source install; setup.h may live in a
+    # separate setup dir for source builds). SYSTEM BEFORE puts them ahead of
+    # the global vcpkg include dir, which also carries a wx tree: otherwise a
+    # local wx would be linked while the code compiles against vcpkg's headers
+    # (missing/mismatched vtables -> undefined wxWindow symbols at link).
+    target_include_directories(validproxy SYSTEM BEFORE PRIVATE "${WX_INCLUDE_DIR}")
+    if(NOT "${WX_SETUP_INCLUDE_DIR}" STREQUAL "${WX_INCLUDE_DIR}")
+        target_include_directories(validproxy SYSTEM BEFORE PRIVATE "${WX_SETUP_INCLUDE_DIR}")
+    endif()
 
     # Add include directory for UI source headers
     target_include_directories(validproxy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/ui)
@@ -909,12 +961,12 @@ add_dependencies(validproxy update_version_h)
     target_include_directories(test_proxy_list_model PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
-        "${WX_VCPKG_DIR}/include")
+        "${WX_INCLUDE_DIR}")
     # 动态 wx 头文件必须优先于全局 static/include（否则 setup.h 按静态 wx ABI
     # 编译，链接动态 wx DLL 时产生不存在的导出符号，运行时报 0xC0000139）
     target_include_directories(test_proxy_list_model SYSTEM BEFORE PRIVATE
-        "${WX_VCPKG_DIR}/include"
-        "${WX_VCPKG_DIR}/lib/mswud")
+        "${WX_INCLUDE_DIR}"
+        "${WX_SETUP_INCLUDE_DIR}")
     target_link_libraries(test_proxy_list_model PRIVATE
         gtest_main
         gtest
@@ -944,10 +996,10 @@ add_dependencies(validproxy update_version_h)
     target_include_directories(test_task_chain_text PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
-        "${WX_VCPKG_DIR}/include")
+        "${WX_INCLUDE_DIR}")
     target_include_directories(test_task_chain_text SYSTEM BEFORE PRIVATE
-        "${WX_VCPKG_DIR}/include"
-        "${WX_VCPKG_DIR}/lib/mswud")
+        "${WX_INCLUDE_DIR}"
+        "${WX_SETUP_INCLUDE_DIR}")
     target_link_libraries(test_task_chain_text PRIVATE
         gtest_main
         gtest
@@ -1055,6 +1107,19 @@ set_target_properties(test_task_report_service PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
 )
 add_test(NAME TaskReportServiceTest COMMAND test_task_report_service)
+
+# autotask step reports (2026-12-01 Spec R2/R3/R6): 报告键 / 子行构造 / 步骤映射 / 组合分节
+# 注意：CMakeLists 末尾会为所有 test_* 自动补链 i18n_core，不要再重复编译 i18n 源。
+add_executable(test_task_auto_step_reports tests/test_task_auto_step_reports.cpp
+    src/task/TaskReportKey.cpp src/task/AutoStepRow.cpp)
+target_include_directories(test_task_auto_step_reports PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_task_auto_step_reports PRIVATE gtest_main gtest)
+set_target_properties(test_task_auto_step_reports PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+)
+add_test(NAME TaskAutoStepReportsTest COMMAND test_task_auto_step_reports)
 
 # task-report-hover Task 3: TaskQueue 完成 sink(含stats) + 任务窗口日志捕获
 add_executable(test_task_queue_report tests/test_task_queue_report.cpp src/task/TaskQueue.cpp
@@ -1355,6 +1420,11 @@ target_link_libraries(test_autotask PRIVATE gtest_main gtest
     -ldbghelp
     -lws2_32
 )
+# msvcrt-win32: the global pthread shim and Threads::Threads
+# (libpthread.dll.a) define the same pthread_* symbols. The shim's lazy-init
+# implementation must win (see src/platform/pthread_win32_shim.cpp); UITests
+# already uses the same linker option for its duplicate-definition cases.
+target_link_options(test_autotask PRIVATE -Wl,--allow-multiple-definition)
 set_target_properties(test_autotask PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
     RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
@@ -2389,10 +2459,34 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
     # (e.g. the GCC16.2/UCRT rebuild that fixes the undefined
     # basic_streambuf::seekpos(fpos<int>) at UITests link, see
     # docs/bugfix/2026-11-13-Bugfix-GuiFlashCrash-WxToolchainMismatch-v1.0.md §8).
-    set(CATCH2_VCPKG_DIR "${VCPKG_ROOT}/installed/x64-mingw-static" CACHE PATH "vcpkg Catch2 (static) install dir")
-    find_package(Catch2 CONFIG QUIET
-        PATHS "${CATCH2_VCPKG_DIR}/share/catch2"
-        NO_DEFAULT_PATH)
+    # 2026-12-01: prefer a LOCAL Catch2 source tree built with THIS project's
+    # toolchain. The vcpkg static archive was built by GCC 14.2 (w64devkit);
+    # mixing it with GCC 16.2 corrupts the JUnit reporter's std::ofstream at
+    # session teardown (0xC0000374 in Session::runInternal). Building the source
+    # next to gtest's add_subdirectory keeps one compiler for the whole test
+    # binary. Fall back to the vcpkg package when the source tree is absent.
+    if(NOT DEFINED CATCH2_SOURCE_DIR)
+        # Single source tree: E:/eclipse_workspace/Catch2 (checked out at the
+        # version the project pins; v3.16.1 currently misses
+        # rejectSuperfluousConfigKeys' definition and cannot build).
+        set(CATCH2_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Catch2" CACHE PATH "Local Catch2 source tree (built with the project toolchain)")
+    endif()
+    if(EXISTS "${CATCH2_SOURCE_DIR}/CMakeLists.txt")
+        set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+        set(CATCH_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+        set(CATCH_INSTALL_DOCS OFF CACHE BOOL "" FORCE)
+        set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
+        if(NOT TARGET Catch2)
+            add_subdirectory(${CATCH2_SOURCE_DIR} ${CMAKE_BINARY_DIR}/catch2-build)
+        endif()
+        set(Catch2_FOUND TRUE)
+        message(STATUS "[catch2] using LOCAL source: ${CATCH2_SOURCE_DIR}")
+    else()
+        set(CATCH2_VCPKG_DIR "${VCPKG_ROOT}/installed/x64-mingw-static" CACHE PATH "vcpkg Catch2 (static) install dir")
+        find_package(Catch2 CONFIG QUIET
+            PATHS "${CATCH2_VCPKG_DIR}/share/catch2"
+            NO_DEFAULT_PATH)
+    endif()
     if(NOT Catch2_FOUND)
         message(STATUS "Catch2 not installed (run: vcpkg install catch2:x64-mingw-static) - UI tests skipped")
     else()
@@ -2425,6 +2519,7 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
             tests/ui/TestTaskReportHover.cpp
             tests/ui/TestToolbarRegionButton.cpp
             tests/ui/TestLanguageMenu.cpp
+            tests/ui/TestAutoTaskReport.cpp
         )
         add_executable(UITests ${UI_FRAMEWORK_SOURCES} ${UI_TEST_SOURCES})
     # Static wx/Catch2 on msvcrt-win32 links the C++ runtime into the exe.
@@ -2478,6 +2573,9 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
         # 语言菜单用例：语言选择写配置 + 重启提示 + 不热切换（Spec §10.2）。
         # 独立沙箱 test/ui-sandbox-lang，仍以共享沙箱的种子库为前提。
         add_test(NAME UI_LANGUAGEMENU COMMAND UITests "[language]")
+        # 2026-12-01 自动任务子任务报告：自建沙箱 test/ui-sandbox-autotask(-fail)，
+        # 共享沙箱仅作为配置基底与种子库来源。
+        add_test(NAME UI_AUTOTASKREPORT COMMAND UITests "[autotaskreport]")
         set_tests_properties(UI_MAINWINDOW UI_SEARCH UI_CLEAR UI_CHAINPREVIEW PROPERTIES
             TIMEOUT 120
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -2528,6 +2626,11 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             FIXTURES_REQUIRED ui_sandbox
             TIMEOUT 180
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        # 自动任务报告用例要跑两次真实自动任务（含父行汇总悬停），预算更长。
+        set_tests_properties(UI_AUTOTASKREPORT PROPERTIES
+            FIXTURES_REQUIRED ui_sandbox
+            TIMEOUT 300
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         # Point the UI tests at the actual GUI exe for THIS build (VALIDPROXY_BIN_DIR).
         # Default (non-isolated) = <repo>/bin/validproxy.exe, same as the built-in
         # fallback; isolated = <build>/out/bin/validproxy.exe.
@@ -2541,6 +2644,7 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             UI_POOL UI_PORTCLOSE UI_EXITASSERT UI_CHAINPREVIEW UI_WINDOWSENSING
             UI_LAYOUTSENSING UI_BOTTOMVIEW UI_MENUACTION UI_POPUPGUARD
             UI_TASKLEDGER UI_TASKREPORTHOVER UI_TOOLBARREGION UI_LANGUAGEMENU
+            UI_AUTOTASKREPORT
             UI_SANDBOX_PREP
             PROPERTIES ENVIRONMENT
                 "VALIDPROXY_APP_EXE=${_UI_APP_EXE};VALIDPROXY_APP_ROOT=${_UI_APP_ROOT}")
@@ -2568,6 +2672,14 @@ foreach(_vp_t ${_vp_targets})
         get_target_property(_vp_type ${_vp_t} TYPE)
         if(_vp_type STREQUAL "EXECUTABLE")
             target_link_libraries(${_vp_t} PRIVATE i18n_core)
+            # msvcrt-win32: the global pthread shim and Threads::Threads
+            # (libpthread.dll.a) define the same pthread_* symbols; the shim's
+            # lazy-init implementation must win (see
+            # src/platform/pthread_win32_shim.cpp). Without this option every
+            # test target that links Threads::Threads fails at link time.
+            if(VALIDPROXY_TOOLCHAIN STREQUAL "msvcrt-win32")
+                target_link_options(${_vp_t} PRIVATE -Wl,--allow-multiple-definition)
+            endif()
         endif()
     endif()
 endforeach()

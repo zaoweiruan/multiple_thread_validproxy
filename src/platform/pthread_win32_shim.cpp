@@ -20,6 +20,7 @@
 // Only compiled for the msvcrt-win32 toolchain. Other toolchains link the real
 // winpthread and never see these symbols.
 #include <windows.h>
+#include <process.h>   // _exit (msvcrt-backed _Exit shim below)
 
 extern "C" {
 
@@ -89,6 +90,16 @@ int pthread_once(void* once, void (*routine)()) {
         routine();
     }
     return 0;
+}
+
+// gtest 的 death-test 代码调用 `_Exit()`；本工具链的 libmingw32 只通过
+// `ucrt_exit_wrappers.o` 提供它，而该对象 import 了 ucrtbase 的
+// `__imp__Exit` / `__imp_quick_exit`（MSVCRT 构建里不存在）→ 测试目标链接失败：
+//   undefined reference to `__imp__Exit'
+// 这里用 msvcrt 的 `_exit()` 提供同名符号，链接器就不会再拉那个 UCRT 包装对象。
+// 仅影响显式调用 `_Exit()` 的代码（gtest death test），业务代码不调用。
+void _Exit(int code) {
+    _exit(code);
 }
 
 } // extern "C"
