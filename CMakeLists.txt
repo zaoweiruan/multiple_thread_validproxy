@@ -58,7 +58,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE OR "${CMAKE_TOOLCHAIN_FILE}" STREQUAL "")
 endif()
 
 
-project(multiple_thread_validproxy VERSION 1.6.2 LANGUAGES CXX)
+project(multiple_thread_validproxy VERSION 1.6.3 LANGUAGES CXX)
 
 # Prebuilt vcpkg static archives (Boost.JSON, Catch2) reference pthread_mutex_*.
 # msvcrt-win32 has no libwinpthread on the link line for dynamic-CRT test targets
