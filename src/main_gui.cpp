@@ -23,6 +23,7 @@
 #include "FullConfigTemplateDAO.h"
 #include "SqlQuery.h"
 #include "config/StepRegistry.h"
+#include "platform/ExitTlsGuard.h"
 
 #include <sqlite3.h>
 #include <windows.h>
@@ -630,6 +631,11 @@ int main(int argc, char* argv[]) {
     // AppController::~AppController). Closing it here would close an
     // already-closed handle after a database switch.
     Logger::close();
+
+    // 主线程 thread_local 析构必须在静态析构之前停用，否则 wxWidgets 的
+    // ~UntranslatedStringHolder 会去 lock 已被销毁的 wxCriticalSection
+    // （Win7 关闭 validproxy 时 ntdll 0xC0000005）。见 platform/ExitTlsGuard.h。
+    platform::suppressMainThreadTlsDtorsAtProcessExit();
 
     return ret;
 }
