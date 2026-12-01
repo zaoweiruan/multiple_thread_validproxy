@@ -26,6 +26,8 @@
 #include <filesystem>
 #include <string>
 
+#include <sqlite3.h>
+
 namespace {
 
 std::filesystem::path makeTempDir() {
@@ -175,4 +177,35 @@ TEST(XrayManagerStartupTest, PathOrWorkerChangeInvalidatesIdlePool) {
     EXPECT_EQ(std::string("C:/fake/second/xray.exe"), third->getXrayPath());
 
     XrayManager::release();
+}
+
+// 数据库切换后句柄同步回归（2026-11-27 Win7 实体机 SQLITE_MISUSE）：
+// XrayManager 单例只在首次 getInstance() 缓存 sqlite3*。切库关闭旧句柄后，
+// 池中必须经 setDb() 改写，否则后续 XrayInstance 用失效句柄读模板，产生
+// "bad parameter or other API misuse" + "Template not found: xray_test_001"。
+TEST(XrayManagerStartupTest, SetDbRebindsHandleOnReusedSingleton) {
+    XrayManager::release();
+
+    sqlite3* first = nullptr;
+    ASSERT_EQ(SQLITE_OK, sqlite3_open(":memory:", &first));
+    sqlite3* second = nullptr;
+    ASSERT_EQ(SQLITE_OK, sqlite3_open(":memory:", &second));
+
+    XrayManager* pool = XrayManager::getInstance("C:/fake/xray.exe", "C:/tmp/cfg", 2, first);
+    ASSERT_NE(nullptr, pool);
+    EXPECT_EQ(first, pool->getDb());
+
+    // 后端设置不变 -> 单例复用；模拟 AppController::switchDatabase() 绑定新句柄。
+    EXPECT_EQ(pool, XrayManager::getInstance("C:/fake/xray.exe", "C:/tmp/cfg", 2, second));
+    pool->setDb(second);
+    EXPECT_EQ(second, pool->getDb())
+        << "the pool must use the new sqlite3* after a database switch";
+
+    // 后续 getInstance() 传入的陈旧句柄不能把池拉回旧值。
+    EXPECT_EQ(pool, XrayManager::getInstance("C:/fake/xray.exe", "C:/tmp/cfg", 2, first));
+    EXPECT_EQ(second, pool->getDb());
+
+    XrayManager::release();
+    sqlite3_close(first);
+    sqlite3_close(second);
 }

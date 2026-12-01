@@ -30,6 +30,22 @@ public:
     const std::string& getXrayPath() const { return xrayPath_; }
     bool isRunning() const { return getInstanceCount() > 0; }
 
+    // Database switching (2026-11-27, SQLITE_MISUSE fix): the singleton caches
+    // the sqlite3* passed to getInstance() on FIRST creation only. When
+    // AppController::switchDatabase() closes that handle and opens a new one,
+    // the pool must be told about it — otherwise every later XrayInstance
+    // builds its config through ConfigBuilder on the CLOSED handle, producing
+    // "bad parameter or other API misuse" and "Template not found".
+    // Mirrors historyDao_.setDb() / exDao_.setDb() in AppController.
+    void setDb(sqlite3* db) {
+        std::lock_guard<std::mutex> lock(dbMutex_);
+        db_ = db;
+    }
+    sqlite3* getDb() const {
+        std::lock_guard<std::mutex> lock(dbMutex_);
+        return db_;
+    }
+
     // Lifecycle management: locate the instance bound to apiPort and evaluate
     // whether its process is still healthy. If the process is dead or hung
     // (API port unresponsive), the instance is stopped, removed from the pool,
@@ -80,6 +96,7 @@ public:
     std::string configDir_;
     int workers_;
     sqlite3* db_;  // Optional: for ConfigBuilder template loading
+    mutable std::mutex dbMutex_;  // guards db_ against setDb() from switchDatabase
 
     // Running flag for lifecycle tracking
     bool stopped_{false};

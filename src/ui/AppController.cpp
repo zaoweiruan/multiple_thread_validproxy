@@ -257,6 +257,16 @@ sqlite3* AppController::switchDatabase(const std::string& newPath) {
     //    subsequent updateTestResult()/updateStartupTime() call.
     historyDao_.setDb(db_);
     exDao_.setDb(db_);
+    // XrayManager caches the sqlite3* on singleton creation only; without this
+    // rebind every XrayInstance started afterwards builds its config through
+    // ConfigBuilder on the CLOSED old handle -> SQLITE_MISUSE ("bad parameter
+    // or other API misuse") + "Template not found: xray_test_001"
+    // (2026-11-27 Win7 physical machine, switch to guiNDB1.db). The pool may
+    // not exist yet at this point; the next getInstance() picks up the new
+    // handle from AppController::db_ in that case.
+    if (XrayManager* pool = XrayManager::getInstance()) {
+        pool->setDb(db_);
+    }
     // setDb() is a plain assignment: it does NOT re-run migrations. Without
     // this, a switched-in older database lacks the socks_port column and
     // lookupSocksPort() would fail for every dangling process.

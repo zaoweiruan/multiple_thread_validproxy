@@ -200,7 +200,7 @@ int XrayManager::start(int count, int startPort, int apiPort) {
             break;
         }
 
-        std::unique_ptr<XrayInstance> instance = std::make_unique<XrayInstance>(xrayPath_, socksPort, apiPortAddr, configDir_, db_);
+        std::unique_ptr<XrayInstance> instance = std::make_unique<XrayInstance>(xrayPath_, socksPort, apiPortAddr, configDir_, getDb());
         if (instance->start()) {
             if (!waitInstanceReady(instance.get(), apiPortAddr)) {
                 Logger::write("XrayManager: API port " + std::to_string(apiPortAddr)
@@ -316,7 +316,7 @@ bool XrayManager::evaluateInstanceHealth(int apiPort) {
         // it. With a null db_ the instance builds a minimal config (no outbounds,
         // no routing), so every injection during the restart window failed. It must
         // match line 144 exactly.
-        std::make_unique<XrayInstance>(xrayPath_, socksPort, apiPort, configDir_, db_);
+        std::make_unique<XrayInstance>(xrayPath_, socksPort, apiPort, configDir_, getDb());
     if (replacement->start() && waitInstanceReady(replacement.get(), apiPort)) {
         Logger::write("[XrayManager][evaluateInstanceHealth] relaunched instance with original config (socks=" +
                       std::to_string(socksPort) + ", api=" + std::to_string(apiPort) + ")", LogLevel::WARN);
