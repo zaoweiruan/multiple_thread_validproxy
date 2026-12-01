@@ -70,6 +70,11 @@ struct TaskStats {
 
 struct TaskHandle {
     std::string taskId;
+    // Report identity (2026-12-01 autotask step reports): run-unique key used as
+    // the report file name / index key. Empty means "use taskId" (all existing
+    // tasks keep their current file names). Monitoring child rows of an
+    // AUTO_TASK carry `<parentTaskId>-step-<NNN>`.
+    std::string reportKey;
     TaskType type = TaskType::NONE;
     TaskStatus status = TaskStatus::PENDING;
     int priority = 1; // 0=low, 1=normal, 2=high

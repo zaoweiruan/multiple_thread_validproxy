@@ -252,6 +252,14 @@ bool removeFinishedTask(const std::string& taskId) { return taskQueue_.removeFro
    // the service's lock — no pointer escapes — and returns false when the
    // task has no published report (leaves `out` untouched).
    bool findTaskReport(const std::string& taskId, task::TaskReportInfo& out) const;
+   // Compose a parent report + subtask sections (2026-12-01 autotask step
+   // reports). `parentLabel` empty keeps non-AUTO_TASK popups byte-identical
+   // to format v3. Returns false (leaving `out` untouched) when no report
+   // exists for the parent or any section.
+   bool composeTaskReport(const std::string& parentKey,
+                          const std::string& parentLabel,
+                          const std::vector<task::ReportSectionRef>& sections,
+                          task::TaskReportInfo& out) const;
    bool syncDatabases(const std::string& src = "", const std::string& dst = "");
    bool generateConfig(const std::string& indexId);
     void stopXray();
@@ -334,9 +342,13 @@ private:
   bool doFindFirstProxy(wxEvtHandler* wxHandler);
   bool doFindBestProxy(wxEvtHandler* wxHandler);
   void doSyncDatabases(wxEvtHandler* wxHandler, task::TaskStats* stats = nullptr);
-    void doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume, task::TaskStats* stats = nullptr);
-    void doRunAutoTask(wxEvtHandler* wxHandler, task::TaskStats* stats = nullptr);
-    void doResumeAutoTask(wxEvtHandler* wxHandler, task::TaskStats* stats = nullptr);
+    bool doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume,
+                        const task::TaskHandle& parent,
+                        task::TaskStats* stats = nullptr);
+    bool doRunAutoTask(wxEvtHandler* wxHandler, const task::TaskHandle& parent,
+                       task::TaskStats* stats = nullptr);
+    bool doResumeAutoTask(wxEvtHandler* wxHandler, const task::TaskHandle& parent,
+                          task::TaskStats* stats = nullptr);
     void doResolveRegionsBatch(wxEvtHandler* handler, const std::string& subId, task::TaskStats* stats = nullptr);
     void doResolveSingleProxyRegion(const std::string& indexId, wxEvtHandler* handler);
     // Overall progress of the running update task (owner 2026-11-06: 更新订阅

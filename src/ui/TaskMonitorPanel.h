@@ -4,6 +4,7 @@
 #include <wx/wx.h>
 #include <wx/listctrl.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -52,8 +53,15 @@ private:
     // otherwise driven only by the mouse-leave chain; a click elsewhere must
     // still be able to close an open report popup.
     void onPanelMouseDown(wxMouseEvent& event);
-    void showReportPopup(const std::string& taskId, const wxPoint& pos);
+    void showReportPopup(const std::string& reportKey,
+                         const std::string& displayId,
+                         int rowKind,
+                         const std::string& contentText,
+                         const wxPoint& pos);
     void hideReportPopup();
+    // Compose the parent popup content (parent block + one section per step).
+    // Returns false when neither the parent nor any step has a report.
+    bool composePopupContent(const std::string& rowKey, std::string& content) const;
     // Context menu over the list (spec 2026-11-06 §3.3). Single entry point:
     // wxEVT_CONTEXT_MENU covers row AND blank space; ITEM_RIGHT_CLICK would
     // fire a second time for row clicks on wxMSW.
@@ -80,13 +88,25 @@ private:
     // Parallel to pendingIds_: true for auto-task child (step) rows, which
     // are monitor-only — the cancel-selected action never targets them.
     std::vector<bool> rowIsChild_;
+    // Parallel to pendingIds_: the report key of each row (reportKey, or the
+    // taskId when the row has none). ALL hover/menu/revalidation comparisons
+    // use this vector, never pendingIds_ — a step's display id repeats across
+    // runs while its report key does not (2026-12-01 spec §7).
+    std::vector<std::string> rowReportKeys_;
     // Parallel to pendingIds_: RowKind per row (spec §3.2). Drives the
     // context-menu items and the 取消选中 enablement (Finished rows are
     // terminal — they get 移除, not 取消).
     std::vector<int> rowKinds_;
+    // History children grouped by parent taskId, rebuilt once per refresh
+    // (running parent: snapshot.children; finished parents: historyChildren).
+    std::map<std::string, std::vector<task::TaskHandle>> childRowsByParent_;
+    // Report key → task type for parent rows (AUTO_TASK gets the
+    // "auto task summary (step counts)" label; other tasks stay v3-identical).
+    std::map<std::string, task::TaskType> rowTypes_;
     // Context-menu target captured at popup time (the menu command arrives
     // after the list may have been re-selected elsewhere).
     std::string ctxTaskId_;
+    std::string ctxReportKey_;
     int ctxRowKind_{-1};
 
     // Hovered finished row + the report popup showing its report. hoveredRow_
@@ -96,7 +116,9 @@ private:
     wxPopupTransientWindow* reportPopup_{nullptr};
     wxTextCtrl* reportPopupText_{nullptr};
     long hoveredRow_{-1};
-    std::string popupTaskId_;
+    std::string popupTaskId_;       // report key currently shown
+    std::string popupDisplayId_;    // row display id used for the popup title
+    int popupRowKind_{-1};          // RowKind when the popup was opened
     // task-report-hover Task 6 (bugfix): taskId whose report popup the user
     // dismissed by clicking outside it. While the pointer stays on that same
     // row, hover must NOT re-show the popup (hiding the popup generates a

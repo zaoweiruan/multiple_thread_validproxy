@@ -4,6 +4,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "task/TaskReportService.h"
 #include "task/TaskType.h"
@@ -214,6 +215,161 @@ TEST_F(TaskReportServiceTest, PublishWriteFailureReturnsEmptyAndNoIndex) {
     EXPECT_TRUE(p.empty());
     task::TaskReportInfo info;
     EXPECT_FALSE(svcBad.find("f1", info));   // 写失败不更新索引
+}
+
+// ── 2026-12-01 autotask step reports ────────────────────────────────────────
+
+TEST_F(TaskReportServiceTest, PublishUsesReportKeyForFileAndIndex) {
+    task::TaskHandle h;
+    h.taskId = "auto-1-export";
+    h.reportKey = "task-9-0-step-001";
+    h.type = task::TaskType::EXPORT_SHARE_LINKS;
+    h.status = task::TaskStatus::COMPLETED;
+    h.parentTaskId = "task-9-0";
+
+    const std::string path = svc_.publish(h, {}, "");
+    ASSERT_FALSE(path.empty());
+    EXPECT_NE(path.find("report_task-9-0-step-001.txt"), std::string::npos);
+    EXPECT_TRUE(FileExists(path));
+
+    task::TaskReportInfo byDisplayId;
+    EXPECT_FALSE(svc_.find("auto-1-export", byDisplayId));   // 显示 id 不再是报告键
+
+    task::TaskReportInfo byKey;
+    ASSERT_TRUE(svc_.find("task-9-0-step-001", byKey));
+    EXPECT_EQ(byKey.taskId, "auto-1-export");                // 短显示 id 仍保留
+    EXPECT_NE(byKey.content.find("taskId: auto-1-export"), std::string::npos);
+    EXPECT_NE(byKey.content.find("reportKey: task-9-0-step-001"), std::string::npos);
+    EXPECT_NE(byKey.content.find("parentTaskId: task-9-0"), std::string::npos);
+}
+
+TEST_F(TaskReportServiceTest, PublishWithoutReportKeyKeepsLegacyContract) {
+    task::TaskHandle h;
+    h.taskId = "legacy";
+    h.status = task::TaskStatus::COMPLETED;
+    const std::string path = svc_.publish(h, {}, "");
+    ASSERT_FALSE(path.empty());
+    EXPECT_NE(path.find("report_legacy.txt"), std::string::npos);
+    task::TaskReportInfo info;
+    ASSERT_TRUE(svc_.find("legacy", info));
+    EXPECT_EQ(info.content.find("reportKey:"), std::string::npos);  // v3 逐字一致
+}
+
+TEST_F(TaskReportServiceTest, FormatReportOmitsReportKeyLineWhenEqualOrEmpty) {
+    task::TaskHandle same;
+    same.taskId = "x";
+    same.reportKey = "x";
+    same.status = task::TaskStatus::COMPLETED;
+    EXPECT_EQ(svc_.formatReport(same, {}, "").find("reportKey:"), std::string::npos);
+
+    task::TaskHandle child;
+    child.taskId = "auto-1-export";
+    child.reportKey = "task-9-0-step-001";
+    child.status = task::TaskStatus::COMPLETED;
+    const std::string text = svc_.formatReport(child, {}, "");
+    const std::size_t taskIdPos = text.find("taskId: auto-1-export");
+    const std::size_t keyPos = text.find("reportKey: task-9-0-step-001");
+    ASSERT_NE(taskIdPos, std::string::npos);
+    ASSERT_NE(keyPos, std::string::npos);
+    EXPECT_LT(taskIdPos, keyPos);   // reportKey 紧跟 display id
+}
+
+namespace {
+
+task::TaskHandle makeReportHandle(const std::string& displayId,
+                                  const std::string& reportKey,
+                                  task::TaskStatus status) {
+    task::TaskHandle h;
+    h.taskId = displayId;
+    h.reportKey = reportKey;
+    h.status = status;
+    return h;
+}
+
+int countOccurrences(const std::string& haystack, const std::string& needle) {
+    int count = 0;
+    std::size_t pos = 0;
+    while ((pos = haystack.find(needle, pos)) != std::string::npos) {
+        ++count;
+        pos += needle.size();
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_F(TaskReportServiceTest, ComposeParentThenSectionsWithOneBlankLine) {
+    svc_.publish(makeReportHandle("task-9-0", "", task::TaskStatus::COMPLETED), {}, "");
+    svc_.publish(makeReportHandle("auto-1-export", "task-9-0-step-001",
+                                  task::TaskStatus::COMPLETED), {}, "");
+    svc_.publish(makeReportHandle("auto-2-sync", "task-9-0-step-002",
+                                  task::TaskStatus::COMPLETED), {}, "");
+
+    std::vector<task::ReportSectionRef> sections;
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-001", "subtask 1/2 [COMPLETED]: auto-1-export"});
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-002", "subtask 2/2 [COMPLETED]: auto-2-sync"});
+
+    task::TaskReportInfo out;
+    ASSERT_TRUE(svc_.compose("task-9-0", "---- auto task summary (step counts) ----",
+                             sections, out));
+    EXPECT_EQ(out.content.compare(0, 4, "----"), 0);   // 首行即父块标签
+    EXPECT_NE(out.content.find("---- auto task summary (step counts) ----\ntaskId: task-9-0"),
+              std::string::npos);
+    EXPECT_NE(out.content.find("---- subtask 1/2 [COMPLETED]: auto-1-export ----"),
+              std::string::npos);
+    EXPECT_NE(out.content.find("taskId: auto-1-export"), std::string::npos);
+    EXPECT_NE(out.content.find("---- subtask 2/2 [COMPLETED]: auto-2-sync ----"),
+              std::string::npos);
+    // 节间恰好一个空行：出现 "\n\n---- subtask 2" 且没有三个连续换行。
+    EXPECT_NE(out.content.find("\n\n---- subtask 2/2"), std::string::npos);
+    EXPECT_EQ(out.content.find("\n\n\n----"), std::string::npos);
+    EXPECT_EQ(countOccurrences(out.content, "(no report)"), 0);
+}
+
+TEST_F(TaskReportServiceTest, ComposeStillListsSectionsWithoutReport) {
+    svc_.publish(makeReportHandle("auto-1-update_all", "task-9-0-step-001",
+                                  task::TaskStatus::FAILED), {}, "");
+    std::vector<task::ReportSectionRef> sections;
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-001", "subtask 1/4 [FAILED]: auto-1-update_all"});
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-002", "subtask 2/4 [PENDING]: auto-2-test_all"});
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-003", "subtask 3/4 [PENDING]: auto-3-dedup"});
+    sections.push_back(task::ReportSectionRef{
+        "task-9-0-step-004", "subtask 4/4 [PENDING]: auto-4-export"});
+
+    task::TaskReportInfo out;
+    ASSERT_TRUE(svc_.compose("task-9-0-missing", "", sections, out));
+    for (int i = 1; i <= 4; ++i) {
+        EXPECT_NE(out.content.find("---- subtask " + std::to_string(i) + "/4 ["),
+                  std::string::npos);
+    }
+    EXPECT_EQ(countOccurrences(out.content, "(no report)"), 3);
+    EXPECT_EQ(out.content.compare(0, 4, "----"), 0);   // 无父报告时首行不空行
+}
+
+TEST_F(TaskReportServiceTest, ComposeWithParentKeyOnlyReturnsParentBody) {
+    svc_.publish(makeReportHandle("child", "child-key", task::TaskStatus::COMPLETED), {}, "");
+    task::TaskReportInfo childInfo;
+    ASSERT_TRUE(svc_.find("child-key", childInfo));
+
+    task::TaskReportInfo out;
+    ASSERT_TRUE(svc_.compose("child-key", "", std::vector<task::ReportSectionRef>(), out));
+    EXPECT_EQ(out.content, childInfo.content);   // parentLabel 为空且无节 → 恰为正文
+    EXPECT_EQ(out.taskId, "child-key");
+}
+
+TEST_F(TaskReportServiceTest, ComposeNothingFoundLeavesOutUntouched) {
+    task::TaskReportInfo out;
+    out.content = "sentinel";
+    out.taskId = "sentinel-id";
+    const std::vector<task::ReportSectionRef> sections;
+    EXPECT_FALSE(svc_.compose("does-not-exist", "", sections, out));
+    EXPECT_EQ(out.content, "sentinel");
+    EXPECT_EQ(out.taskId, "sentinel-id");
 }
 
 } // namespace

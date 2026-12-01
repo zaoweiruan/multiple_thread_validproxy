@@ -20,6 +20,17 @@
 #include <filesystem>
 #include <boost/json.hpp>
 
+namespace {
+
+// Steady-clock tick as a decimal string: the report service renders wall-clock
+// times from these (Spec R3/F10). Never persisted.
+std::string steadyTicksNow() {
+    return std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+}
+
+} // namespace
+
 AutoTaskManager::AutoTaskManager(sqlite3* db,
                                  const config::AppConfig& config,
                                  const std::string& baseDir,
@@ -205,6 +216,10 @@ bool AutoTaskManager::runSteps() {
 
         step.status = StepStatus::RUNNING;
         step.started_at = getCurrentTimestamp();
+        step.steady_started_at = steadyTicksNow();
+        step.steady_completed_at.clear();
+        step.stats = task::TaskStats();
+        step.updateMethods.clear();
         step.error.clear();
         writeState();
 
@@ -229,6 +244,7 @@ bool AutoTaskManager::runSteps() {
             LogLevel::TRACE);
 
         step.completed_at = getCurrentTimestamp();
+        step.steady_completed_at = steadyTicksNow();
         if (isCancelled()) {
             step.status = StepStatus::CANCELLED;
             state_.cancelled = true;
@@ -260,19 +276,20 @@ bool AutoTaskManager::runSteps() {
     return state_.completed;
 }
 
-bool AutoTaskManager::executeStep(const AutoTaskStepInfo& step, int /*stepIndex*/) {
+bool AutoTaskManager::executeStep(AutoTaskStepInfo& step, int /*stepIndex*/) {
     switch (step.type) {
-        case AutoTaskStepType::UPDATE_ALL: return stepUpdateAll();
-        case AutoTaskStepType::TEST_ALL:   return stepTestAll();
-        case AutoTaskStepType::DEDUP:      return stepDedup();
-        case AutoTaskStepType::SYNC:       return stepSync();
-        case AutoTaskStepType::EXPORT:     return stepExport();
-        case AutoTaskStepType::RESOLVE_REGION: return stepResolveRegions();
+        case AutoTaskStepType::UPDATE_ALL:
+            return stepUpdateAll(&step.stats, &step.updateMethods);
+        case AutoTaskStepType::TEST_ALL:   return stepTestAll(&step.stats);
+        case AutoTaskStepType::DEDUP:      return stepDedup(&step.stats);
+        case AutoTaskStepType::SYNC:       return stepSync(&step.stats);
+        case AutoTaskStepType::EXPORT:     return stepExport(&step.stats);
+        case AutoTaskStepType::RESOLVE_REGION: return stepResolveRegions(&step.stats);
     }
     return false;
 }
 
-bool AutoTaskManager::stepUpdateAll() {
+bool AutoTaskManager::stepUpdateAll(task::TaskStats* stats, std::string* updateMethods) {
     std::atomic<bool>* cancelPtr = externalCancel_ ? externalCancel_ : &cancelRequested_;
     update::SubitemUpdaterV2 updater(db_, config_.proxy.xray_executable, config_, nullptr, baseDir_, cancelPtr, netMon_);
     // Forward the subscription-level snapshots to AppController, which reduces
@@ -282,14 +299,14 @@ bool AutoTaskManager::stepUpdateAll() {
             if (updateProgressObserver_) updateProgressObserver_(steps);
         });
     }
-    bool result = updater.run();
+    bool result = updater.run(stats, updateMethods);
     if (isCancelled() && !result) {
         Logger::write("AutoTask: update step was cancelled", LogLevel::REPORT);
     }
     return result;
 }
 
-bool AutoTaskManager::stepTestAll() {
+bool AutoTaskManager::stepTestAll(task::TaskStats* stats) {
     std::atomic<bool>* cancelPtr = externalCancel_ ? externalCancel_ : &cancelRequested_;
     config::AppConfig cfg = config_;
     cfg.sql_query_id = state_.sql_query_id;
@@ -304,7 +321,7 @@ bool AutoTaskManager::stepTestAll() {
         poolObserver_(tester);
     }
     try {
-        result = tester->run();
+        result = tester->run(stats);
     } catch (...) {
         if (poolObserver_) {
             poolObserver_(nullptr);
@@ -320,34 +337,42 @@ bool AutoTaskManager::stepTestAll() {
     return result;
 }
 
-bool AutoTaskManager::stepDedup() {
+bool AutoTaskManager::stepDedup(task::TaskStats* stats) {
     std::atomic<bool>* cancelPtr = externalCancel_ ? externalCancel_ : &cancelRequested_;
     update::SubitemUpdaterV2 updater(db_, config_.proxy.xray_executable, config_, nullptr, baseDir_, cancelPtr, netMon_);
-    bool result = updater.deduplicate();
+    bool result = updater.deduplicate(stats);
     if (isCancelled() && !result) {
         Logger::write("AutoTask: dedup step was cancelled", LogLevel::REPORT);
     }
     return result;
 }
 
-bool AutoTaskManager::stepSync() {
+bool AutoTaskManager::stepSync(task::TaskStats* stats) {
     std::string sourceDb = config_.sync.source_db;
     std::string targetDb = config_.sync.target_db;
 
     if (sourceDb.empty() || targetDb.empty()) {
         Logger::write("AutoTask: sync step skipped — source or target DB not configured", LogLevel::WARN);
+        // Honest "nothing configured" counters: one operation, zero success,
+        // one skipped (the same convention as runSingle()'s skipped path).
+        if (stats) {
+            stats->total = 1;
+            stats->success = 0;
+            stats->failed = 0;
+            stats->skipped = 1;
+        }
         return true;
     }
 
     update::SubitemUpdaterV2 updater(nullptr, "", config_, nullptr, baseDir_, nullptr, netMon_);
-    bool result = updater.syncDatabases(sourceDb, targetDb);
+    bool result = updater.syncDatabases(sourceDb, targetDb, stats);
     if (isCancelled() && !result) {
         Logger::write("AutoTask: sync step was cancelled", LogLevel::REPORT);
     }
     return result;
 }
 
-bool AutoTaskManager::stepExport() {
+bool AutoTaskManager::stepExport(task::TaskStats* stats) {
     db::models::ProfileitemDAO profileDao(db_);
     db::models::ProfileExItemDAO exDao(db_);
 
@@ -361,6 +386,12 @@ bool AutoTaskManager::stepExport() {
 
     std::vector<db::models::Profileitem> profiles = profileDao.getAll(sql);
     if (profiles.empty()) {
+        if (stats) {
+            stats->total = 0;
+            stats->success = 0;
+            stats->failed = 0;
+            stats->skipped = 0;
+        }
         Logger::write("AutoTask: export step — no valid proxies to export", LogLevel::INFO);
         return true;
     }
@@ -379,6 +410,7 @@ bool AutoTaskManager::stepExport() {
         return false;
     }
 
+    int written = 0;
     for (const db::models::Profileitem& profile : profiles) {
         std::string link = share::ShareLink::toShareUri(
             profile.configtype, profile.address, profile.port,
@@ -391,10 +423,21 @@ bool AutoTaskManager::stepExport() {
         );
         if (!link.empty()) {
             outFile << link << "\n";
+            ++written;
         }
     }
 
     outFile.close();
+
+    // No natural stats out-param: derive from profiles vs actually written
+    // links. An unsupported config / empty share link is "not exported"
+    // (skipped), never "failed" (nothing was attempted and failed).
+    if (stats) {
+        stats->total = static_cast<int>(profiles.size());
+        stats->success = written;
+        stats->failed = 0;
+        stats->skipped = stats->total - written;
+    }
 
     Logger::write("AutoTask: exported " + std::to_string(profiles.size())
         + " proxies to " + outPath.string(), LogLevel::REPORT);
@@ -402,7 +445,7 @@ bool AutoTaskManager::stepExport() {
     return true;
 }
 
-bool AutoTaskManager::stepResolveRegions() {
+bool AutoTaskManager::stepResolveRegions(task::TaskStats* stats) {
     std::atomic<bool>* cancelPtr = externalCancel_ ? externalCancel_ : &cancelRequested_;
     RegionBatchResolver resolver(db_, config_, cancelPtr);
 
@@ -420,7 +463,7 @@ bool AutoTaskManager::stepResolveRegions() {
         }
     });
 
-    int resolved = resolver.run("");
+    int resolved = resolver.run("", stats);
     if (isCancelled()) {
         Logger::write("AutoTask: resolve region step was cancelled", LogLevel::REPORT);
         return false;

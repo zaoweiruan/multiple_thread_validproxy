@@ -14,6 +14,7 @@
 #include "AppController.h"
 #include "Events.h"
 #include "UiControlIds.h"
+#include "task/AutoStepRow.h"
 #include "task/TaskFormat.h"
 #include "task/TaskType.h"
 
@@ -225,11 +226,14 @@ void TaskMonitorPanel::refreshNow() {
     // both, so remember the selected row's taskId + the first visible item
     // and restore by ID afterwards (spec §3.2 — with 200 finished rows a
     // per-second selection loss is unusable).
-    wxString keepSelectedId;
+    wxString keepSelectedKey;
     long keepTop = 0;
     if (selectedRow_ >= 0 && selectedRow_ < static_cast<long>(pendingIds_.size())) {
-        keepSelectedId = wxString::FromAscii(
-            pendingIds_[static_cast<std::size_t>(selectedRow_)].c_str());
+        const std::string& key =
+            (rowReportKeys_.size() == pendingIds_.size())
+                ? rowReportKeys_[static_cast<std::size_t>(selectedRow_)]
+                : pendingIds_[static_cast<std::size_t>(selectedRow_)];
+        keepSelectedKey = wxString::FromUTF8(key.c_str());
     }
     keepTop = pendingList_->GetTopItem();
 
@@ -238,6 +242,21 @@ void TaskMonitorPanel::refreshNow() {
     pendingIds_.clear();
     rowIsChild_.clear();
     rowKinds_.clear();
+    rowReportKeys_.clear();
+    // Child rows per parent, built once: the running container from
+    // snapshot.children, finished parents from historyChildren.
+    childRowsByParent_.clear();
+    rowTypes_.clear();
+    if (!snap.current.taskId.empty()) {
+        childRowsByParent_[snap.current.taskId] = snap.children;
+        rowTypes_[snap.current.taskId] = snap.current.type;
+    }
+    for (const task::TaskHandle& child : snap.historyChildren) {
+        childRowsByParent_[child.parentTaskId].push_back(child);
+    }
+    for (const task::TaskHandle& h : snap.history) {
+        rowTypes_[h.reportKey.empty() ? h.taskId : h.reportKey] = h.type;
+    }
     long row = 0;
     // targetId → subscription remark, resolved at most once per id per refresh
     // (the list refreshes every second — never hit SQLite once per row).
@@ -278,6 +297,7 @@ void TaskMonitorPanel::refreshNow() {
             task::wallClockText(h.createdAt, std::chrono::steady_clock::now(),
                                 std::chrono::system_clock::now()).c_str()));
         pendingIds_.push_back(h.taskId);   // row index → taskId (see .h note)
+        rowReportKeys_.push_back(h.reportKey.empty() ? h.taskId : h.reportKey);
         rowIsChild_.push_back(kind == RowChild);
         rowKinds_.push_back(kind);
         ++row;
@@ -297,6 +317,14 @@ void TaskMonitorPanel::refreshNow() {
             h.status == task::TaskStatus::FAILED ||
             h.status == task::TaskStatus::CANCELLED) {
             insertRow(h, false, RowFinished);
+            // Finished AUTO_TASK runs keep their step rows underneath (R4).
+            std::map<std::string, std::vector<task::TaskHandle>>::const_iterator kids =
+                childRowsByParent_.find(h.taskId);
+            if (kids != childRowsByParent_.end()) {
+                for (const task::TaskHandle& child : kids->second) {
+                    insertRow(child, true, RowChild);
+                }
+            }
         }
     }
     // Empty list: one non-selectable placeholder row (spec §3.2 空态).
@@ -304,19 +332,22 @@ void TaskMonitorPanel::refreshNow() {
         const long idx = pendingList_->InsertItem(0, i18n::wx(i18n::StrId::TaskMonitor_Placeholder_None));
         pendingList_->SetItem(idx, 1, wxString());
         pendingIds_.push_back(std::string());
+        rowReportKeys_.push_back(std::string());
         rowIsChild_.push_back(true);   // monitor-only: cancel never targets it
         rowKinds_.push_back(RowChild);
     }
 
     // Restore selection + scroll by taskId (rows shifted; index is stale).
-    if (!keepSelectedId.empty()) {
-        for (std::size_t i = 0; i < pendingIds_.size(); ++i) {
-            if (pendingIds_[i] == std::string(keepSelectedId.utf8_str())) {
-                selectedRow_ = static_cast<long>(i);
-                pendingList_->SetItemState(selectedRow_,
-                                           wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
-                                           wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
-                break;
+    if (!keepSelectedKey.empty()) {
+        if (rowReportKeys_.size() == pendingIds_.size()) {
+            for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
+                if (rowReportKeys_[i] == std::string(keepSelectedKey.utf8_str())) {
+                    selectedRow_ = static_cast<long>(i);
+                    pendingList_->SetItemState(selectedRow_,
+                                               wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                               wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+                    break;
+                }
             }
         }
     }
@@ -333,11 +364,13 @@ void TaskMonitorPanel::refreshNow() {
     // row that no longer finishes/reports must hide.
     if (!popupTaskIdBefore.empty()) {
         bool found = false;
-        for (std::size_t i = 0; i < pendingIds_.size(); ++i) {
-            if (pendingIds_[i] == popupTaskIdBefore) {
-                hoveredRow_ = static_cast<long>(i);
-                found = true;
-                break;
+        if (rowReportKeys_.size() == pendingIds_.size()) {
+            for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
+                if (rowReportKeys_[i] == popupTaskIdBefore) {
+                    hoveredRow_ = static_cast<long>(i);
+                    found = true;
+                    break;
+                }
             }
         }
         if (!found) hideReportPopup();
@@ -346,10 +379,15 @@ void TaskMonitorPanel::refreshNow() {
         bool keep = false;
         if (hoveredRow_ >= 0 && hoveredRow_ < static_cast<long>(pendingIds_.size()) &&
             rowKinds_.size() == pendingIds_.size() &&
-            pendingIds_[static_cast<std::size_t>(hoveredRow_)] == popupTaskId_ &&
-            rowKinds_[static_cast<std::size_t>(hoveredRow_)] == RowFinished) {
-            task::TaskReportInfo info;
-            keep = controller_->findTaskReport(popupTaskId_, info);
+            rowReportKeys_.size() == pendingIds_.size() &&
+            rowReportKeys_[static_cast<std::size_t>(hoveredRow_)] == popupTaskId_) {
+            const int kind = rowKinds_[static_cast<std::size_t>(hoveredRow_)];
+            const bool hoverable =
+                kind == RowFinished || kind == RowChild || kind == RowCurrent;
+            // A row that changes kind while hovered (Current -> Finished when
+            // the run ends) hides its frozen popup instead of keeping text that
+            // still says RUNNING next to a finished row (Spec E20).
+            keep = hoverable && popupRowKind_ == kind;
         }
         if (!keep) hideReportPopup();
     }
@@ -393,9 +431,13 @@ void TaskMonitorPanel::onListContextMenu(wxContextMenuEvent& event) {
     // Capture the target NOW: the command event arrives later, by which time
     // the 1s refresh may have re-indexed rows (taskId stays stable though).
     ctxTaskId_.clear();
+    ctxReportKey_.clear();
     ctxRowKind_ = -1;
     if (hitRow) {
         ctxTaskId_ = pendingIds_[static_cast<std::size_t>(hit)];
+        if (rowReportKeys_.size() == pendingIds_.size()) {
+            ctxReportKey_ = rowReportKeys_[static_cast<std::size_t>(hit)];
+        }
         ctxRowKind_ = rowKinds_[static_cast<std::size_t>(hit)];
         selectedRow_ = hit;
         pendingList_->SetItemState(hit, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
@@ -418,11 +460,19 @@ void TaskMonitorPanel::onListContextMenu(wxContextMenuEvent& event) {
     } else if (ctxRowKind_ == RowFinished) {
         menu.Append(ID_TASK_CTX_REMOVE_ONE, i18n::wx(i18n::StrId::TaskMonitor_Menu_RemoveRecord));
         // task-report-hover Task 6: keyboard-reachable path to the report
-        // popup. Only offered when the finished row actually has a published
-        // report (findTaskReport gate) — a report-less finished row gets no
-        // 查看报告 entry (it is omitted, not disabled).
+        // popup. Only offered when the finished row actually has a report
+        // (parent report or any step report) — a report-less finished row gets
+        // no 查看报告 entry (it is omitted, not disabled).
+        std::string content;
+        if (!ctxReportKey_.empty() && composePopupContent(ctxReportKey_, content)) {
+            menu.Append(kCtxViewReport, i18n::wx(i18n::StrId::TaskMonitor_Menu_ViewReport));
+        }
+    } else if (ctxRowKind_ == RowChild) {
+        // Step rows are monitor-only: never removable/cancellable, but their
+        // own report is reachable when it exists (two runs can show the same
+        // display id, so the lookup is by report key).
         task::TaskReportInfo reportInfo;
-        if (controller_->findTaskReport(ctxTaskId_, reportInfo)) {
+        if (!ctxReportKey_.empty() && controller_->findTaskReport(ctxReportKey_, reportInfo)) {
             menu.Append(kCtxViewReport, i18n::wx(i18n::StrId::TaskMonitor_Menu_ViewReport));
         }
     } else {
@@ -480,14 +530,13 @@ void TaskMonitorPanel::onContextCommand(wxCommandEvent& event) {
         return;
     }
     if (id == kCtxViewReport) {
-        // task-report-hover Task 6: keyboard-reachable report popup. Target is
-        // the FOCUSED row (selectedRow_ / ctxTaskId_), not a re-HitTest of the
-        // list centre; the taskId is stable across refreshes, so find its
-        // current row index and anchor the popup there. No report → no-op.
-        if (ctxTaskId_.empty()) return;
+        // task-report-hover Task 6 + 2026-12-01: the menu captured the row's
+        // REPORT KEY when it opened; never re-resolve by taskId (two runs of
+        // the same auto task show the same display id).
+        if (ctxReportKey_.empty()) return;
         long row = -1;
-        for (std::size_t i = 0; i < pendingIds_.size(); ++i) {
-            if (pendingIds_[i] == ctxTaskId_) {
+        for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
+            if (rowReportKeys_[i] == ctxReportKey_) {
                 row = static_cast<long>(i);
                 break;
             }
@@ -500,7 +549,20 @@ void TaskMonitorPanel::onContextCommand(wxCommandEvent& event) {
                 pos = wxPoint(rect.x, rect.y);
             }
         }
-        showReportPopup(ctxTaskId_, pos);
+        std::string content;
+        if (ctxRowKind_ == RowChild) {
+            task::TaskReportInfo info;
+            if (!controller_->findTaskReport(ctxReportKey_, info)) return;
+            content = info.content;
+        } else if (!composePopupContent(ctxReportKey_, content)) {
+            return;
+        }
+        if (row >= 0) hoveredRow_ = row;
+        std::string displayId = ctxTaskId_;
+        if (row >= 0 && row < static_cast<long>(pendingIds_.size())) {
+            displayId = pendingIds_[static_cast<std::size_t>(row)];
+        }
+        showReportPopup(ctxReportKey_, displayId, ctxRowKind_, content, pos);
         return;
     }
     event.Skip();
@@ -574,42 +636,90 @@ void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
     const wxPoint pos = event.GetPosition();
     int hitFlags = 0;
     const long hit = pendingList_->HitTest(pos, hitFlags);
-    const bool hitRow = hit >= 0 && hit < static_cast<long>(pendingIds_.size());
-    if (!hitRow || rowKinds_[static_cast<std::size_t>(hit)] != RowFinished) {
-        // Blank space / non-finished row: hide any open report popup.
+    const bool sizesAligned = rowReportKeys_.size() == pendingIds_.size() &&
+                              rowKinds_.size() == pendingIds_.size();
+    const bool hitRow = sizesAligned && hit >= 0 &&
+                        hit < static_cast<long>(pendingIds_.size());
+    if (!hitRow) {
+        // Blank space: hide any open report popup.
         suppressHoverId_.clear();  // the pointer left the dismissed row
         hideReportPopup();
         event.Skip();
         return;
     }
-    const std::string& rowId = pendingIds_[static_cast<std::size_t>(hit)];
+    const std::size_t index = static_cast<std::size_t>(hit);
+    const int kind = rowKinds_[index];
+    // Hoverable rows: finished tasks, finished/running AUTO_TASK parents
+    // (their popup composes all step sections) and step rows.
+    const bool hoverable = kind == RowFinished || kind == RowChild || kind == RowCurrent;
+    const std::string& rowKey = rowReportKeys_[index];
+    if (!hoverable || rowKey.empty()) {
+        suppressHoverId_.clear();
+        hideReportPopup();
+        event.Skip();
+        return;
+    }
     // A click-away dismissal is sticky for the row it dismissed: hiding the
     // popup makes Windows synthesise a WM_MOUSEMOVE over the row, and without
     // this guard the popup would re-open a few milliseconds after the user
     // closed it (observed as the report popup refusing to close). Normal
     // hover resumes once the pointer reaches another row or leaves the list.
     if (!suppressHoverId_.empty()) {
-        if (rowId == suppressHoverId_) {
+        if (rowKey == suppressHoverId_) {
             event.Skip();
             return;
         }
         suppressHoverId_.clear();
     }
-    task::TaskReportInfo info;
-    if (!controller_->findTaskReport(rowId, info)) {
-        // Finished row without a published report: nothing to show.
+
+    // Step rows show their own report; parent rows compose the parent report
+    // plus one section per step (missing reports become "(no report)").
+    std::string content;
+    if (kind == RowChild) {
+        task::TaskReportInfo info;
+        if (!controller_->findTaskReport(rowKey, info)) {
+            hideReportPopup();
+            event.Skip();
+            return;
+        }
+        content = info.content;
+    } else if (!composePopupContent(rowKey, content)) {
+        // No parent report and no step report: nothing to show.
         hideReportPopup();
         event.Skip();
         return;
     }
+
     // Debounce: moving within the same row must not reposition/refresh the
     // popup; switching rows (or re-showing after an external dismiss) does.
     if (hit != hoveredRow_ || reportPopup_ == nullptr || !reportPopup_->IsShown()
-        || popupTaskId_ != rowId) {
+        || popupTaskId_ != rowKey) {
         hoveredRow_ = hit;  // the popup now tracks this row (debounce + refresh)
-        showReportPopup(rowId, pos);
+        showReportPopup(rowKey, pendingIds_[index], kind, content, pos);
     }
     event.Skip();
+}
+
+bool TaskMonitorPanel::composePopupContent(const std::string& rowKey, std::string& content) const {
+    std::vector<task::ReportSectionRef> sections;
+    std::map<std::string, std::vector<task::TaskHandle>>::const_iterator kids =
+        childRowsByParent_.find(rowKey);
+    if (kids != childRowsByParent_.end()) {
+        sections = task::buildAutoTaskReportSections(kids->second);
+    }
+    std::string parentLabel;
+    std::map<std::string, task::TaskType>::const_iterator typeIt = rowTypes_.find(rowKey);
+    if (typeIt != rowTypes_.end() && typeIt->second == task::TaskType::AUTO_TASK) {
+        // Unit label: the parent statistics count STEPS, while each section's
+        // numbers count items — without this line the two look contradictory.
+        parentLabel = "---- auto task summary (step counts) ----";
+    }
+    task::TaskReportInfo info;
+    if (!controller_->composeTaskReport(rowKey, parentLabel, sections, info)) {
+        return false;
+    }
+    content = info.content;
+    return true;
 }
 
 void TaskMonitorPanel::onPanelMouseDown(wxMouseEvent& event) {
@@ -676,10 +786,14 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
     event.Skip();
 }
 
-void TaskMonitorPanel::showReportPopup(const std::string& taskId, const wxPoint& pos) {
-    // Guard: no published report → no popup (and clear any stale state).
-    task::TaskReportInfo info;
-    if (!controller_->findTaskReport(taskId, info)) {
+void TaskMonitorPanel::showReportPopup(const std::string& reportKey,
+                                       const std::string& displayId,
+                                       int rowKind,
+                                       const std::string& contentText,
+                                       const wxPoint& pos) {
+    // The caller has already resolved the content (own report for a step row,
+    // composed parent+sections for a container row). Empty = nothing to show.
+    if (contentText.empty()) {
         hideReportPopup();
         return;
     }
@@ -703,12 +817,14 @@ void TaskMonitorPanel::showReportPopup(const std::string& taskId, const wxPoint&
     // SetTitle is wxTopLevelWindow-only and a popup is not one, so SetLabel is
     // the correct (and only) title path.
     reportPopup_->SetLabel(i18n::wxf(i18n::StrId::TaskMonitor_Popup_Title,
-                                     { wxString::FromUTF8(taskId.c_str()) }));
+                                     { wxString::FromUTF8(displayId.c_str()) }));
     // UTF-8 → wxString so the report text (Chinese log lines) is never decoded
     // with the ANSI code page.
-    const wxString content = wxString::FromUTF8(info.content.c_str());
-    reportPopupText_->SetValue(content);
-    popupTaskId_ = taskId;
+    const wxString contentWx = wxString::FromUTF8(contentText.c_str());
+    reportPopupText_->SetValue(contentWx);
+    popupTaskId_ = reportKey;
+    popupDisplayId_ = displayId;
+    popupRowKind_ = rowKind;
 
     // Size adapts to the content (2026-11-26): measured with the text ctrl's
     // font, padded, then clamped to [min, work-area percentage]. Overlong
@@ -721,7 +837,7 @@ void TaskMonitorPanel::showReportPopup(const std::string& taskId, const wxPoint&
     } else {
         wa = wxDisplay(0u).GetClientArea();
     }
-    const wxSize textSize = measureReportText(reportPopupText_, content);
+    const wxSize textSize = measureReportText(reportPopupText_, contentWx);
     int width = textSize.GetWidth() + kPopupPaddingX;
     int height = textSize.GetHeight() + kPopupPaddingY;
     const int maxWidth = wa.GetWidth() * kPopupMaxWorkAreaPercentX / 100;
@@ -757,7 +873,9 @@ void TaskMonitorPanel::hideReportPopup() {
         reportPopup_->Dismiss();
     }
     popupTaskId_.clear();
+    popupDisplayId_.clear();
+    popupRowKind_ = -1;
     // hoveredRow_ is intentionally NOT reset here: the next motion re-shows
     // the popup for the same row via the IsShown() debounce check, and the
-    // per-second refresh re-validates it by scanning pendingIds_.
+    // per-second refresh re-validates it by scanning rowReportKeys_.
 }

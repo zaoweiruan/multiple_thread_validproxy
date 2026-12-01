@@ -21,6 +21,14 @@ std::string generateId() {
     return "task-" + std::to_string(now) + "-" + std::to_string(counter.fetch_add(1));
 }
 
+// A status that must never be downgraded back to RUNNING/PENDING by a late
+// observer snapshot after forceRelease() archived the row (terminal wins).
+bool isTerminalStatus(TaskStatus status) {
+    return status == TaskStatus::COMPLETED ||
+           status == TaskStatus::FAILED ||
+           status == TaskStatus::CANCELLED;
+}
+
 } // namespace
 
 TaskQueue::TaskQueue() {
@@ -58,7 +66,7 @@ void TaskQueue::stop(bool notify) {
             e.handle.completedAt = std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count());
             history_.push_back(e.handle);
-            if (history_.size() > historyLimit_) history_.erase(history_.begin());
+            evictOverflowLocked();
             dropped.emplace_back(std::move(e.handle), std::move(e.callbacks));
         }
         running_.store(false);
@@ -86,6 +94,7 @@ std::size_t TaskQueue::clearHistory() {
     std::lock_guard<std::mutex> lock(mutex_);
     const std::size_t n = history_.size();
     history_.clear();
+    historyChildren_.clear();
     return n;
 }
 
@@ -95,6 +104,7 @@ bool TaskQueue::removeFromHistory(const std::string& taskId) {
     history_.erase(std::remove_if(history_.begin(), history_.end(),
                                   [&taskId](const TaskHandle& h) { return h.taskId == taskId; }),
                    history_.end());
+    historyChildren_.erase(taskId);
     return history_.size() != before;
 }
 
@@ -172,7 +182,7 @@ void TaskQueue::cancel(const std::string& taskId) {
                 e.handle.completedAt = std::to_string(
                     std::chrono::steady_clock::now().time_since_epoch().count());
                 history_.push_back(e.handle);
-                if (history_.size() > historyLimit_) history_.erase(history_.begin());
+                evictOverflowLocked();
                 cancelled.emplace_back(e.handle, e.callbacks);
             } else {
                 newQueue.push(std::move(e));
@@ -198,7 +208,7 @@ void TaskQueue::cancelAllPending() {
             e.handle.completedAt = std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count());
             history_.push_back(e.handle);
-            if (history_.size() > historyLimit_) history_.erase(history_.begin());
+            evictOverflowLocked();
             cancelled.emplace_back(e.handle, e.callbacks);
         }
     }
@@ -216,16 +226,35 @@ void TaskQueue::cancelCurrent() {
 
 void TaskQueue::forceRelease() {
     busy_.store(false);
-    cancelRequested_.store(false);
-    if (currentCancelFlag_) currentCancelFlag_->store(false);
+    // R7 (2026-12-01): do NOT clear cancelRequested_/currentCancelFlag_ here.
+    // The worker's finish section reads them under mutex_ to decide the terminal
+    // status; clearing them made a user-stopped task end as COMPLETED and
+    // overwrite the CANCELLED row archiveFinishedLocked() had just written.
+    // workerLoop resets both at the START of every task (:373), so the intent
+    // never leaks into the next task.
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!current_.taskId.empty()) {
-            if (current_.status != TaskStatus::COMPLETED && current_.status != TaskStatus::FAILED) {
+            const bool archiveAsCancelled =
+                current_.status != TaskStatus::COMPLETED &&
+                current_.status != TaskStatus::FAILED;
+            if (archiveAsCancelled) {
                 current_.status = TaskStatus::CANCELLED;
+                current_.completedAt = std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+                // A step that was still RUNNING when the user stopped is over:
+                // archive it as CANCELLED so a finished parent never shows a
+                // RUNNING child (PENDING stays "not executed").
+                for (TaskHandle& child : children_) {
+                    if (child.status == TaskStatus::RUNNING) {
+                        child.status = TaskStatus::CANCELLED;
+                        child.completedAt = current_.completedAt;
+                    }
+                }
                 archiveFinishedLocked(current_);
             }
             // Same visibility rule as the worker's normal finish path.
+            archiveChildrenLocked(current_);
             recentParent_ = current_;
             recentChildren_ = children_;
             current_ = TaskHandle{};
@@ -257,22 +286,90 @@ void TaskQueue::setChildTasks(std::vector<TaskHandle> children) {
     // Bound to the current container task; a container that already finished
     // (or never started) must not collect rows.
     if (current_.taskId.empty()) return;
-    for (TaskHandle& child : children) {
-        child.parentTaskId = current_.taskId;
-        // The breakdown is published as part of the parent's lifecycle, so a
-        // fresh child inherits the parent's start stamp for the 提交于 column
-        // (children rebuilt per transition keep it stable through current_).
-        if (child.createdAt.empty()) child.createdAt = current_.startedAt;
-    }
-    int completed = 0, failed = 0;
-    for (const TaskHandle& child : children) {
-        if (child.status == TaskStatus::COMPLETED) ++completed;
-        else if (child.status == TaskStatus::FAILED || child.status == TaskStatus::CANCELLED) ++failed;
-    }
-    current_.childTotal = static_cast<int>(children.size());
+    int total = 0;
+    int completed = 0;
+    int failed = 0;
+    bindChildrenLocked(current_, children, total, completed, failed);
+    current_.childTotal = total;
     current_.childCompleted = completed;
     current_.childFailed = failed;
     children_ = std::move(children);
+}
+
+void TaskQueue::updateChildTasks(const std::string& parentTaskId,
+                                 std::vector<TaskHandle> children) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (parentTaskId.empty()) return;
+
+    if (!current_.taskId.empty() && current_.taskId == parentTaskId) {
+        int total = 0;
+        int completed = 0;
+        int failed = 0;
+        bindChildrenLocked(current_, children, total, completed, failed);
+        current_.childTotal = total;
+        current_.childCompleted = completed;
+        current_.childFailed = failed;
+        children_ = std::move(children);
+        return;
+    }
+
+    std::map<std::string, std::vector<TaskHandle>>::iterator archived =
+        historyChildren_.find(parentTaskId);
+    if (archived == historyChildren_.end()) return;   // parent was removed
+
+    // Terminal wins: a row already archived as CANCELLED/FAILED/COMPLETED must
+    // not be downgraded back to RUNNING by a late observer snapshot.
+    for (TaskHandle& child : children) {
+        const std::string key = child.reportKey.empty() ? child.taskId : child.reportKey;
+        for (const TaskHandle& old : archived->second) {
+            const std::string oldKey = old.reportKey.empty() ? old.taskId : old.reportKey;
+            if (oldKey != key) continue;
+            if (isTerminalStatus(old.status) && !isTerminalStatus(child.status)) {
+                child.status = old.status;
+                child.completedAt = old.completedAt;
+            }
+            break;
+        }
+    }
+
+    TaskHandle parentRef;
+    parentRef.taskId = parentTaskId;
+    for (const TaskHandle& h : history_) {
+        if (h.taskId == parentTaskId) { parentRef = h; break; }
+    }
+    int total = 0;
+    int completed = 0;
+    int failed = 0;
+    bindChildrenLocked(parentRef, children, total, completed, failed);
+    archived->second = std::move(children);
+    for (TaskHandle& h : history_) {
+        if (h.taskId == parentTaskId) {
+            h.childTotal = total;
+            h.childCompleted = completed;
+            h.childFailed = failed;
+            break;
+        }
+    }
+}
+
+void TaskQueue::bindChildrenLocked(const TaskHandle& parent,
+                                   std::vector<TaskHandle>& children,
+                                   int& total, int& completed, int& failed) {
+    for (TaskHandle& child : children) {
+        child.parentTaskId = parent.taskId;
+        // The breakdown is published as part of the parent's lifecycle, so a
+        // fresh child inherits the parent's start stamp for the 提交于 column
+        // (children rebuilt per transition keep it stable through current_).
+        if (child.createdAt.empty()) child.createdAt = parent.startedAt;
+    }
+    completed = 0;
+    failed = 0;
+    for (const TaskHandle& child : children) {
+        if (child.status == TaskStatus::COMPLETED) ++completed;
+        else if (child.status == TaskStatus::FAILED ||
+                 child.status == TaskStatus::CANCELLED) ++failed;
+    }
+    total = static_cast<int>(children.size());
 }
 
 void TaskQueue::clearChildTasks() {
@@ -326,6 +423,16 @@ TaskQueueSnapshot TaskQueue::snapshot() const {
     snap.queueDepth = queue_.size();
     // Finished ledger for the monitoring panel, newest first (spec §3.1).
     snap.history.assign(history_.rbegin(), history_.rend());
+    // Finished AUTO_TASK breakdowns, oldest parent first (history_'s internal
+    // order). Only parents still present in history_ are emitted so the panel
+    // can never render a child row without its parent above it.
+    for (const TaskHandle& parent : history_) {
+        std::map<std::string, std::vector<TaskHandle>>::const_iterator it =
+            historyChildren_.find(parent.taskId);
+        if (it == historyChildren_.end()) continue;
+        snap.historyChildren.insert(snap.historyChildren.end(),
+                                    it->second.begin(), it->second.end());
+    }
     // std::priority_queue's underlying container `c` is protected and NOT
     // accessible from a non-derived class member; copy the queue and drain it.
     // Drain order == pop order == the real execution order (priority desc, then
@@ -350,7 +457,23 @@ void TaskQueue::archiveFinishedLocked(const TaskHandle& handle) {
         }
     }
     history_.push_back(handle);
-    if (history_.size() > historyLimit_) history_.erase(history_.begin());
+    evictOverflowLocked();
+}
+
+void TaskQueue::archiveChildrenLocked(const TaskHandle& parent) {
+    // Empty children_ is a no-op on purpose: forceRelease() archives the rows
+    // first, then the worker's finish path calls this again with children_
+    // already cleared — erasing here would drop the cancelled run's step rows.
+    if (children_.empty()) return;
+    historyChildren_[parent.taskId] = children_;
+}
+
+void TaskQueue::evictOverflowLocked() {
+    while (history_.size() > historyLimit_) {
+        const std::string evictedId = history_.front().taskId;
+        history_.erase(history_.begin());
+        historyChildren_.erase(evictedId);
+    }
 }
 
 void TaskQueue::workerLoop() {
@@ -405,7 +528,6 @@ void TaskQueue::workerLoop() {
             if (entry.callbacks.onProgress) entry.callbacks.onProgress(current_);
         };
 
-        bool cancelled = false;
         bool failed = false;
         std::string err;
         // Format v2 (task-report-format Task 2): the task window's log lines are
@@ -415,7 +537,6 @@ void TaskQueue::workerLoop() {
         // still alive.
         try {
             entry.func(ctx);
-            if (localCancel.load() || cancelRequested_.load()) cancelled = true;
         } catch (const std::exception& e) {
             failed = true;
             err = e.what();
@@ -428,17 +549,26 @@ void TaskQueue::workerLoop() {
             err = "unknown non-std exception";
         }
 
-        entry.handle.status = cancelled ? TaskStatus::CANCELLED :
-                              (failed ? TaskStatus::FAILED : TaskStatus::COMPLETED);
-        entry.handle.completedAt = std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count());
-        entry.handle.error = err;
-
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            // R7: the terminal status is decided INSIDE the finish critical
+            // section, together with the archive. forceRelease() archives under
+            // the same mutex_, so the two are totally ordered: whichever runs
+            // first decides, and the row and the completion sink can never
+            // disagree (e.g. row CANCELLED + report COMPLETED).
+            const bool cancelled =
+                localCancel.load() || cancelRequested_.load();
+            const bool bodyFailed = ctx.hasOutcome && ctx.outcome == TaskStatus::FAILED;
+            entry.handle.status = cancelled ? TaskStatus::CANCELLED :
+                                  ((failed || bodyFailed) ? TaskStatus::FAILED :
+                                   (ctx.hasOutcome ? ctx.outcome : TaskStatus::COMPLETED));
+            entry.handle.completedAt = std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count());
+            entry.handle.error = err;
             // Keep the finished parent + its breakdown visible (snapshot().
             // recentParent/recentChildren) until the NEXT task starts, so a
             // short task does not disappear before the user looks over.
+            archiveChildrenLocked(entry.handle);
             recentParent_ = entry.handle;
             recentChildren_ = children_;
             current_ = TaskHandle{};

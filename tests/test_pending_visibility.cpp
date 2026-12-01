@@ -203,3 +203,195 @@ TEST(PendingVisibility, FinishedTaskStaysVisibleAsRecentUntilNextStart) {
     EXPECT_TRUE(during.recentParent.taskId.empty());
     EXPECT_TRUE(during.recentChildren.empty());
 }   // dtor joins the worker (second task has slept 50ms — already done)
+
+// ── 2026-12-01 autotask step reports: finished-parent child rows ──────────
+// Contract (Spec R4/§5.5): the step rows of a finished parent stay under that
+// parent until the parent record is removed/cleared/evicted; setChildTasks only
+// works while the parent is current, so updateChildTasks serves the post-cancel
+// window.
+
+namespace {
+
+template <typename Pred>
+bool waitUntilTrue(Pred pred, int timeoutMs) {
+    for (int waited = 0; waited < timeoutMs; waited += 20) {
+        if (pred()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+task::TaskHandle makeStep(const std::string& suffix, task::TaskStatus status,
+                          const std::string& parentTaskId) {
+    task::TaskHandle step;
+    step.taskId = "auto-" + suffix;
+    step.reportKey = parentTaskId + "-step-" + suffix;
+    step.parentTaskId = parentTaskId;
+    step.status = status;
+    return step;
+}
+
+} // namespace
+
+TEST(PendingVisibility, FinishedParentKeepsChildRowsInHistory) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    const task::TaskHandle parent = q.submit(
+        task::TaskType::AUTO_TASK,
+        [&started, &release](task::TaskContext&) {
+            started = true;
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        },
+        1, task::TaskCallbacks{}, "");
+    ASSERT_TRUE(waitUntilTrue([&started] { return started.load(); }, 2000));
+
+    q.setChildTasks({makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId),
+                     makeStep("2-test", task::TaskStatus::RUNNING, parent.taskId)});
+    release = true;
+
+    ASSERT_TRUE(waitUntilTrue([&q] {
+        return q.snapshot().current.taskId.empty() && !q.snapshot().history.empty();
+    }, 3000));
+
+    const task::TaskQueueSnapshot snap = q.snapshot();
+    ASSERT_FALSE(snap.historyChildren.empty());
+    EXPECT_EQ(snap.historyChildren.size(), 2u);
+    EXPECT_EQ(snap.historyChildren[0].parentTaskId, parent.taskId);
+    EXPECT_EQ(snap.historyChildren[0].taskId, "auto-1-update");
+    EXPECT_EQ(snap.historyChildren[1].taskId, "auto-2-test");
+    // recent* contract unchanged (the row pair is still visible while idle).
+    EXPECT_EQ(snap.recentChildren.size(), 2u);
+}
+
+TEST(PendingVisibility, CancelledParentKeepsChildRowsAndTerminalWins) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    const task::TaskHandle parent = q.submit(
+        task::TaskType::AUTO_TASK,
+        [&started, &release](task::TaskContext&) {
+            started = true;
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        },
+        1, task::TaskCallbacks{}, "");
+    ASSERT_TRUE(waitUntilTrue([&started] { return started.load(); }, 2000));
+
+    q.setChildTasks({makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId),
+                     makeStep("2-test", task::TaskStatus::RUNNING, parent.taskId)});
+
+    // User pressed 终止当前: forceRelease archives the parent immediately, while
+    // the worker is still blocked (the case forceRelease exists for).
+    q.cancelCurrent();
+    q.forceRelease();
+
+    const task::TaskQueueSnapshot during = q.snapshot();
+    ASSERT_EQ(during.historyChildren.size(), 2u)
+        << "forceRelease must archive the step rows before clearing children_";
+    // R7: a step still RUNNING when the user stopped is over -> CANCELLED, so a
+    // finished parent never shows a RUNNING child row.
+    EXPECT_EQ(during.historyChildren[1].status, task::TaskStatus::CANCELLED);
+
+    // Late observer snapshot after the worker unwinds: the in-flight step is now
+    // CANCELLED. A stale RUNNING must not replace it afterwards.
+    q.updateChildTasks(parent.taskId,
+                       {makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId),
+                        makeStep("2-test", task::TaskStatus::CANCELLED, parent.taskId)});
+    const task::TaskQueueSnapshot updated = q.snapshot();
+    ASSERT_EQ(updated.historyChildren.size(), 2u);
+    EXPECT_EQ(updated.historyChildren[1].status, task::TaskStatus::CANCELLED);
+
+    q.updateChildTasks(parent.taskId,
+                       {makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId),
+                        makeStep("2-test", task::TaskStatus::RUNNING, parent.taskId)});
+    const task::TaskQueueSnapshot afterStale = q.snapshot();
+    ASSERT_EQ(afterStale.historyChildren.size(), 2u);
+    EXPECT_EQ(afterStale.historyChildren[1].status, task::TaskStatus::CANCELLED)
+        << "a terminal status must never be downgraded back to RUNNING";
+
+    release = true;
+}
+
+TEST(PendingVisibility, RemoveFromHistoryDropsChildRows) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    const task::TaskHandle parent = q.submit(
+        task::TaskType::AUTO_TASK,
+        [&started, &release](task::TaskContext&) {
+            started = true;
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        },
+        1, task::TaskCallbacks{}, "");
+    ASSERT_TRUE(waitUntilTrue([&started] { return started.load(); }, 2000));
+    q.setChildTasks({makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId)});
+    release = true;
+    ASSERT_TRUE(waitUntilTrue([&q] { return !q.snapshot().historyChildren.empty(); }, 3000));
+
+    EXPECT_TRUE(q.removeFromHistory(parent.taskId));
+    EXPECT_TRUE(q.snapshot().historyChildren.empty());
+    // A late observer update must not resurrect rows for the removed parent.
+    q.updateChildTasks(parent.taskId,
+                       {makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId)});
+    EXPECT_TRUE(q.snapshot().historyChildren.empty());
+}
+
+TEST(PendingVisibility, ClearHistoryDropsChildRows) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    const task::TaskHandle parent = q.submit(
+        task::TaskType::AUTO_TASK,
+        [&started, &release](task::TaskContext&) {
+            started = true;
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        },
+        1, task::TaskCallbacks{}, "");
+    ASSERT_TRUE(waitUntilTrue([&started] { return started.load(); }, 2000));
+    q.setChildTasks({makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId)});
+    release = true;
+    ASSERT_TRUE(waitUntilTrue([&q] { return !q.snapshot().historyChildren.empty(); }, 3000));
+
+    EXPECT_EQ(q.clearHistory(), 1u);
+    EXPECT_TRUE(q.snapshot().history.empty());
+    EXPECT_TRUE(q.snapshot().historyChildren.empty());
+}
+
+TEST(PendingVisibility, HistoryEvictionDropsChildRowsOfEvictedParent) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> release{false};
+    const task::TaskHandle parent = q.submit(
+        task::TaskType::AUTO_TASK,
+        [&started, &release](task::TaskContext&) {
+            started = true;
+            while (!release.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        },
+        1, task::TaskCallbacks{}, "");
+    ASSERT_TRUE(waitUntilTrue([&started] { return started.load(); }, 2000));
+    q.setChildTasks({makeStep("1-update", task::TaskStatus::COMPLETED, parent.taskId)});
+    release = true;
+    ASSERT_TRUE(waitUntilTrue([&q] { return !q.snapshot().historyChildren.empty(); }, 3000));
+
+    // historyLimit_ is 100 (private): submit enough no-op tasks to evict the
+    // parent, then assert the ledger holds 100 rows and no orphan child row.
+    for (int i = 0; i < 102; ++i) {
+        q.submit(task::TaskType::DEDUP, [](task::TaskContext&) {}, 1, task::TaskCallbacks{}, "");
+    }
+    ASSERT_TRUE(waitUntilTrue([&q] {
+        const task::TaskQueueSnapshot snap = q.snapshot();
+        return snap.queueDepth == 0 && !snap.busy && snap.history.size() == 100u;
+    }, 20000));
+
+    const task::TaskQueueSnapshot snap = q.snapshot();
+    ASSERT_EQ(snap.history.size(), 100u);
+    bool parentStillListed = false;
+    for (const task::TaskHandle& h : snap.history) {
+        if (h.taskId == parent.taskId) parentStillListed = true;
+    }
+    EXPECT_FALSE(parentStillListed) << "oldest parent must be evicted";
+    for (const task::TaskHandle& child : snap.historyChildren) {
+        EXPECT_NE(child.parentTaskId, parent.taskId)
+            << "evicted parent must not leave orphan child rows";
+    }
+}

@@ -1,7 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
+
+#include <sqlite3.h>
 
 #include "AutoTaskManager.h"
 #include "AutoTaskStatePath.h"
@@ -264,4 +269,93 @@ TEST(AutoTaskLogLevelTest, CancelledSummaryIsReportNotError) {
         }
     }
     EXPECT_TRUE(foundCancelled) << "expected the AutoTask cancellation summary line to be logged";
+}
+
+// ── 2026-12-01 autotask step reports: per-step stats + steady stamps ────────
+
+TEST(AutoTaskStepStatsTest, CreatedStepsStartEmpty) {
+    const std::vector<AutoTaskStepInfo> steps =
+        AutoTaskManager::createStepList({"update", "export"});
+    ASSERT_EQ(steps.size(), 2u);
+    for (const AutoTaskStepInfo& step : steps) {
+        EXPECT_TRUE(step.steady_started_at.empty());
+        EXPECT_TRUE(step.steady_completed_at.empty());
+        EXPECT_TRUE(step.updateMethods.empty());
+        EXPECT_EQ(step.stats.total, 0);
+        EXPECT_EQ(step.stats.success, 0);
+        EXPECT_EQ(step.stats.failed, 0);
+        EXPECT_EQ(step.stats.skipped, 0);
+        EXPECT_TRUE(step.stats.failures.empty());
+    }
+}
+
+namespace {
+
+// A manager bound to a private copy of the empty test DB; capture the LAST
+// step-list snapshot (the observer fires on every writeState()).
+struct AutoTaskRunFixture : public ::testing::Test {
+protected:
+    void SetUp() override {
+        std::filesystem::copy_file(TEST_DB_EMPTY_PATH, dbPath_,
+                                   std::filesystem::copy_options::overwrite_existing);
+        ASSERT_EQ(sqlite3_open(dbPath_.c_str(), &db_), SQLITE_OK);
+    }
+    void TearDown() override {
+        if (db_ != nullptr) sqlite3_close(db_);
+    }
+
+    TempDir tmp_;
+    std::string dbPath_ = tmp_.path() + "/autotask-steps.db";
+    sqlite3* db_ = nullptr;
+};
+
+config::AppConfig makeAutoTaskConfig(const std::string& stateDir) {
+    config::AppConfig cfg;
+    cfg.auto_task.notify_on_complete = false;
+    cfg.auto_task.state_file = stateDir + "/autotask_state.json";
+    cfg.sync.source_db.clear();
+    cfg.sync.target_db.clear();
+    return cfg;
+}
+
+} // namespace
+
+TEST_F(AutoTaskRunFixture, ExportRunFillsSteadyStampsAndZeroItemStats) {
+    config::AppConfig cfg = makeAutoTaskConfig(tmp_.path());
+    AutoTaskManager mgr(db_, cfg, tmp_.path());
+    std::vector<AutoTaskStepInfo> last;
+    mgr.setStepObserver([&last](const std::vector<AutoTaskStepInfo>& steps) { last = steps; });
+
+    task::TaskStats parentStats;
+    ASSERT_TRUE(mgr.run({"export"}, &parentStats));
+
+    ASSERT_EQ(last.size(), 1u);
+    EXPECT_EQ(last[0].status, StepStatus::COMPLETED);
+    ASSERT_FALSE(last[0].steady_started_at.empty());
+    ASSERT_FALSE(last[0].steady_completed_at.empty());
+    const long long started = std::stoll(last[0].steady_started_at);
+    const long long completed = std::stoll(last[0].steady_completed_at);
+    EXPECT_GE(completed, started);
+    // Empty DB: nothing to export — total 0 (≠ "not configured").
+    EXPECT_EQ(last[0].stats.total, 0);
+    EXPECT_EQ(last[0].stats.success, 0);
+    // Parent report stats stay step-count based: one completed step.
+    EXPECT_EQ(parentStats.total, 1);
+    EXPECT_EQ(parentStats.success, 1);
+}
+
+TEST_F(AutoTaskRunFixture, SyncWithoutConfigurationReportsOneSkippedOperation) {
+    config::AppConfig cfg = makeAutoTaskConfig(tmp_.path());
+    AutoTaskManager mgr(db_, cfg, tmp_.path());
+    std::vector<AutoTaskStepInfo> last;
+    mgr.setStepObserver([&last](const std::vector<AutoTaskStepInfo>& steps) { last = steps; });
+
+    ASSERT_TRUE(mgr.run({"sync"}));
+    ASSERT_EQ(last.size(), 1u);
+    EXPECT_EQ(last[0].status, StepStatus::COMPLETED);
+    EXPECT_EQ(last[0].stats.total, 1);
+    EXPECT_EQ(last[0].stats.success, 0);
+    EXPECT_EQ(last[0].stats.failed, 0);
+    EXPECT_EQ(last[0].stats.skipped, 1);
+    EXPECT_FALSE(last[0].steady_completed_at.empty());
 }

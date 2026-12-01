@@ -4,6 +4,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -286,9 +287,22 @@ TEST(TaskQueueFinishedTest, ForceReleaseThenWorkerFinishArchivesOnce) {
     // the worker's normal finish path then archives the SAME task again. The
     // visible finished list must contain exactly one row per task
     // (spec §3.2 — rows are user-facing now).
+    //
+    // R7 (2026-12-01): the row and the completion sink (which feeds the report
+    // file) must both say CANCELLED. The completion latch is the SINK, not
+    // !isBusy(): forceRelease() clears busy_ on its first line, so a
+    // !isBusy() wait returns before the worker has decided anything.
     task::TaskQueue q;
     std::atomic<bool> running{false};
     std::atomic<bool> finish{false};
+    std::mutex sinkMutex;
+    std::vector<task::TaskStatus> sinkStatuses;
+    q.setTaskFinishedSink([&sinkMutex, &sinkStatuses](
+            const task::TaskHandle& h, const task::TaskStats&, const std::string&) {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        sinkStatuses.push_back(h.status);
+    });
+
     const task::TaskHandle slow = q.submit(task::TaskType::AUTO_TASK,
         [&](task::TaskContext&) {
             running.store(true);
@@ -299,14 +313,68 @@ TEST(TaskQueueFinishedTest, ForceReleaseThenWorkerFinishArchivesOnce) {
     q.cancelCurrent();       // sets the cancel flags
     q.forceRelease();        // archives the current task as CANCELLED
     finish.store(true);      // worker now returns and archives its own terminal
-    EXPECT_TRUE(waitUntil([&q] { return !q.isBusy(); }, 5000));
+
+    ASSERT_TRUE(waitUntil([&] {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        return !sinkStatuses.empty();
+    }, 5000)) << "the completion sink must fire (report path)";
+    {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        EXPECT_EQ(sinkStatuses[0], task::TaskStatus::CANCELLED)
+            << "a user-stopped task must not be reported as COMPLETED";
+    }
 
     int rows = 0;
+    bool cancelledRow = false;
     for (const task::TaskHandle& h : q.snapshot().history) {
-        if (h.taskId == slow.taskId) ++rows;
+        if (h.taskId == slow.taskId) {
+            ++rows;
+            cancelledRow = h.status == task::TaskStatus::CANCELLED;
+        }
     }
     EXPECT_EQ(rows, 1) << "forceRelease + worker finish must not double-archive";
+    EXPECT_TRUE(cancelledRow) << "the worker must not overwrite CANCELLED with COMPLETED";
+
+    // The cancellation intent must not leak into the next task.
+    q.submit(task::TaskType::DEDUP, nopTask(), 1);
+    ASSERT_TRUE(waitUntil([&] {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        return sinkStatuses.size() >= 2;
+    }, 5000));
+    {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        EXPECT_EQ(sinkStatuses[1], task::TaskStatus::COMPLETED);
+    }
 }
+
+TEST(TaskQueueFinishedTest, ForceReleaseMapsRunningChildrenToCancelled) {    // forceRelease() exists for the stuck-teardown case where the worker may
+    // never run its finish section: the archived child rows must not stay
+    // RUNNING under a terminal parent (Spec R7 / AC-9).
+    task::TaskQueue q;
+    std::atomic<bool> running{false};
+    std::atomic<bool> finish{false};
+    const task::TaskHandle parent = q.submit(task::TaskType::AUTO_TASK,
+        [&](task::TaskContext&) {
+            running.store(true);
+            while (!finish.load()) sleepMs(2);
+        }, 1);
+    ASSERT_TRUE(waitUntil([&running] { return running.load(); }, 2000));
+
+    task::TaskHandle step;
+    step.taskId = "auto-1-export";
+    step.status = task::TaskStatus::RUNNING;
+    q.setChildTasks({step});
+
+    q.cancelCurrent();
+    q.forceRelease();
+
+    const task::TaskQueueSnapshot snap = q.snapshot();
+    ASSERT_EQ(snap.historyChildren.size(), 1u);
+    EXPECT_EQ(snap.historyChildren[0].status, task::TaskStatus::CANCELLED);
+    EXPECT_TRUE(snap.historyChildren[0].parentTaskId == parent.taskId);
+    finish.store(true);
+}
+
 
 TEST(TaskQueueFinishedTest, RemoveFromHistoryRemovesOnlyTarget) {
     task::TaskQueue q;
@@ -380,4 +448,35 @@ TEST(TaskQueueFinishedTest, StopClearsQueueWithoutExecuting) {
     EXPECT_GE(q.history(10).size(), 3u);
     // Worker already joined; a second stop is a harmless no-op.
     q.stop(false);
+}
+
+TEST(TaskQueueFinishedTest, BodyOutcomeOverrideReportsFailed) {
+    // An AUTO_TASK pipeline whose manager.run() returned false must be
+    // archived/reported as FAILED even though the worker's flag heuristic only
+    // sees "not cancelled" (2026-12-01 parent-status propagation).
+    task::TaskQueue q;
+    std::mutex sinkMutex;
+    std::vector<task::TaskStatus> sinkStatuses;
+    q.setTaskFinishedSink([&sinkMutex, &sinkStatuses](
+            const task::TaskHandle& h, const task::TaskStats&, const std::string&) {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        sinkStatuses.push_back(h.status);
+    });
+    q.submit(task::TaskType::AUTO_TASK, [](task::TaskContext& ctx) {
+        ctx.hasOutcome = true;
+        ctx.outcome = task::TaskStatus::FAILED;
+    }, 1);
+    ASSERT_TRUE(waitUntil([&] {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        return !sinkStatuses.empty();
+    }, 5000));
+    {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        EXPECT_EQ(sinkStatuses[0], task::TaskStatus::FAILED);
+    }
+    bool rowFailed = false;
+    for (const task::TaskHandle& h : q.snapshot().history) {
+        if (h.status == task::TaskStatus::FAILED) rowFailed = true;
+    }
+    EXPECT_TRUE(rowFailed);
 }

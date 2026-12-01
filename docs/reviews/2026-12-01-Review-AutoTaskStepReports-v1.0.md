@@ -5,8 +5,10 @@
 - **版本**: v1.0
 - **日期**: 2026-12-01
 - **评审对象**:
-  - `docs/specs/2026-12-01-Spec-AutoTaskStepReports-v1.0.md`（草案，评审后修订为 v1.1）
+  - `docs/specs/2026-12-01-Spec-AutoTaskStepReports-v1.0.md`（草案，评审后原地修订为 v1.1）
   - `docs/plans/2026-12-01-Plan-AutoTaskStepReports-v1.0.md`（草案）
+
+> 注：v1.0 草案未入库（未提交、未登记），评审后原地修订为 v1.1，其后又经第 2 轮评审修订为 v1.2。本记录保留评审时的对象描述以便追溯。
 - **评审方式**: 两路并行、互不通气，均对照 `main`@`0694d52` 真实代码核验
   - 可行性视角（13 条：接口/生命周期/锁/测试可落地性）
   - 对抗视角（18 条：前提、语义、回归、验收充分性）
@@ -91,14 +93,17 @@
 
 ## 7. 修订后状态
 
-Spec v1.1 / Plan v1.1 已覆盖上表全部 BLOCKER/HIGH/MEDIUM 与 L 级条目，新增验收：
+Spec v1.1 / Plan v1.1 已覆盖上表全部 BLOCKER/HIGH/MEDIUM 与 L 级条目（L1 的落点见 §5.5"空不得 erase"），新增/加严验收：
 
 - AC-5：4 节仅 1 份报告 → 4 个标签 + 3 个 `(no report)`（直接锁住 B1）；
 - AC-9：取消路径仍保留子行；
-- AC-10：`historyLimit_+2` 真实淘汰；
+- AC-10：`historyLimit_+2` 真实淘汰（由 v1.0 的 AC-9 改号并加严）；
+- AC-13 / AC-14：`export` 空库与 `sync` 未配置的统计口径；
 - AC-16：静置悬停跨 ≥3 个刷新周期；
 - AC-17：两步组合的顺序与分隔符；
 - AC-18：两次运行的右键报告归属；
-- AC-19：子行点击关闭不重开 / `clearHistory` 后悬停安全。
+- AC-19：子行点击关闭不重开 / PENDING、RUNNING 子行无浮层 / `clearHistory` 后悬停安全。
+
+> 第 2 轮评审（`…-Review-AutoTaskStepReports-v1.1.md`）指出本轮 AC-17 可在所有节都 `(no report)` 时通过、取消终态被覆盖等问题，已在 v1.2（AC-1…AC-23）修正。
 
 **剩余未验证**：用户现场那次运行（`F:\validproxy`）的实际报告与状态文件仍无法取得（VM 通道不可用），故"首步失败"是否即用户当时路径仍属推断；本设计不再依赖该判断成立（无论哪条路径，未执行步骤都会以 `(no report)` 列出）。

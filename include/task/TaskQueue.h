@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -31,6 +32,13 @@ struct TaskContext {
     void progress(int cur, int total, const std::string& msg) {
         if (reportProgress) reportProgress(cur, total, msg);
     }
+
+    // Optional terminal outcome override set by the task body. The worker
+    // honours it when the task was NOT cancelled: an AUTO_TASK pipeline whose
+    // manager.run() returned false (a step failed) must be archived/reported
+    // as FAILED instead of the flag-heuristic COMPLETED (2026-12-01).
+    bool hasOutcome = false;
+    TaskStatus outcome = TaskStatus::COMPLETED;
     // Accumulate another task's stats field-by-field (a container task sums its
     // children's counters across multiple calls).
     void addStats(const task::TaskStats& s) {
@@ -84,6 +92,13 @@ struct TaskQueueSnapshot {
     // until the user clears them via clearHistory()/removeFromHistory()
     // (spec 2026-11-06 §3: 完成任务不清除只标识状态 + 右键清理).
     std::vector<TaskHandle> history;
+    // Child rows of FINISHED AUTO_TASK parents (2026-12-01 autotask step
+    // reports): flat, each row keeps its parentTaskId. Order = history_'s
+    // internal order (oldest → newest), i.e. NOT parallel to `history` (newest
+    // first); the only contract is "same parent → step order", so consumers
+    // MUST group by parentTaskId. Only parents still present in `history` are
+    // emitted (no orphan rows).
+    std::vector<TaskHandle> historyChildren;
     std::size_t queueDepth = 0;
     bool busy = false;                  // a task is executing (the UI's busy gate)
     bool workerAlive = false;           // worker thread alive (debug only; true once
@@ -172,6 +187,16 @@ public:
     // Drop the current parent's children (auto-task finished/cancelled).
     void clearChildTasks();
 
+    // Replace the child rows of an AUTO_TASK parent that is no longer current.
+    // After forceRelease() the queue has archived the parent (CANCELLED) and
+    // current_ is empty, so setChildTasks() is a no-op; this path lets the step
+    // observer still publish the terminal statuses into historyChildren_
+    // (otherwise an in-flight step row would stay RUNNING forever).
+    // No-op when the parent is neither current nor an archived parent with
+    // children. A terminal status already archived for the same report key is
+    // never downgraded back to RUNNING (terminal wins).
+    void updateChildTasks(const std::string& parentTaskId, std::vector<TaskHandle> children);
+
     void setProbeRunningQuery(std::function<bool()> q) { probeRunningQuery_ = std::move(q); }
 
     // Register the completion sink (task-report-hover Task 3). One consumer
@@ -203,6 +228,17 @@ private:
     // §3.2) a second row per task would show. Re-archives REPLACE in place.
     // Caller must hold mutex_.
     void archiveFinishedLocked(const TaskHandle& handle);
+    // Caller must hold mutex_. Keeps the finished parent's breakdown until the
+    // parent leaves history_. Writes only when children_ is non-empty; an empty
+    // children_ is a no-op — it must NOT erase an entry, because forceRelease()
+    // archives first and the worker then calls this again with children_
+    // already cleared (erasing would drop the cancelled run's step rows).
+    void archiveChildrenLocked(const TaskHandle& parent);
+    // Caller must hold mutex_. Single eviction point: pops history_.front()
+    // and prunes its historyChildren_ entry (no orphan rows).
+    void evictOverflowLocked();
+    void bindChildrenLocked(const TaskHandle& parent, std::vector<TaskHandle>& children,
+                            int& total, int& completed, int& failed);
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;
@@ -223,6 +259,8 @@ private:
     TaskHandle recentParent_;
     std::vector<TaskHandle> recentChildren_;
     std::vector<TaskHandle> history_;
+    // Child rows per finished AUTO_TASK parent (parentTaskId → rows).
+    std::map<std::string, std::vector<TaskHandle>> historyChildren_;
     std::size_t historyLimit_ = 100;
 
     std::function<bool()> probeRunningQuery_;

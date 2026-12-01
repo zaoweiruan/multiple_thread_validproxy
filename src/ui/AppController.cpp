@@ -25,6 +25,7 @@ using ui::ScopeGuard;
 #include "ShareLink.h"
 #include "PortManager.h"
 #include "AutoTaskManager.h"
+#include "task/AutoStepRow.h"
 #include "Utils.h"
 #include "Logger.h"
 #include "RegionBatchResolver.h"
@@ -38,6 +39,7 @@ using ui::ScopeGuard;
 #include <wx/app.h>
 #include <wx/event.h>
 #include <wx/window.h>
+#include <set>
 
 #include <algorithm>
 #include <cctype>
@@ -1180,6 +1182,13 @@ void AppController::deduplicateAsync(wxEvtHandler* wxHandler) {
 bool AppController::findTaskReport(const std::string& taskId, task::TaskReportInfo& out) const {
     // 转调 service::find：锁内副本，无指针逃逸；缺键返回 false 且不改 out。
     return taskReportService_.find(taskId, out);
+}
+
+bool AppController::composeTaskReport(const std::string& parentKey,
+                                      const std::string& parentLabel,
+                                      const std::vector<task::ReportSectionRef>& sections,
+                                      task::TaskReportInfo& out) const {
+    return taskReportService_.compose(parentKey, parentLabel, sections, out);
 }
 
 bool AppController::syncDatabases(const std::string& src, const std::string& dst) {
@@ -4303,21 +4312,9 @@ void AppController::doResolveSingleProxyRegion(const std::string& indexId, wxEvt
 // ---------------------------------------------------------------
 
 // Auto-task step → monitoring row mapping (owner request 2026-11-04:
-// 执行自动任务时，将子任务拆解后纳入任务监控). The step type picks the
-// TaskType label shown in the type column; the Chinese display name goes
-// into targetId so the 名称 column reads like the config dialog's 任务链.
-static task::TaskType autoStepTaskType(AutoTaskStepType type) {
-    switch (type) {
-        case AutoTaskStepType::UPDATE_ALL:     return task::TaskType::UPDATE_ALL;
-        case AutoTaskStepType::TEST_ALL:       return task::TaskType::TEST_ALL;
-        case AutoTaskStepType::DEDUP:          return task::TaskType::DEDUP;
-        case AutoTaskStepType::SYNC:           return task::TaskType::SYNC_DB;
-        case AutoTaskStepType::EXPORT:         return task::TaskType::EXPORT_SHARE_LINKS;
-        case AutoTaskStepType::RESOLVE_REGION: return task::TaskType::RESOLVE_REGION;
-    }
-    return task::TaskType::AUTO_TASK;
-}
-
+// 执行自动任务时，将子任务拆解后纳入任务监控). The step type/status mappings
+// live in task/AutoStepRow (pure, unit-tested, 2026-12-01); only the
+// i18n-dependent Chinese display name stays here (UI layer).
 static const char* autoStepDisplayName(AutoTaskStepType type) {
     switch (type) {
         case AutoTaskStepType::UPDATE_ALL:     return i18n::u8(i18n::StrId::ConfigDialog_UpdateAll);
@@ -4328,17 +4325,6 @@ static const char* autoStepDisplayName(AutoTaskStepType type) {
         case AutoTaskStepType::RESOLVE_REGION: return i18n::u8(i18n::StrId::ConfigDialog_ResolveRegions);
     }
     return "";
-}
-
-static task::TaskStatus autoStepTaskStatus(StepStatus status) {
-    switch (status) {
-        case StepStatus::PENDING:   return task::TaskStatus::PENDING;
-        case StepStatus::RUNNING:   return task::TaskStatus::RUNNING;
-        case StepStatus::COMPLETED: return task::TaskStatus::COMPLETED;
-        case StepStatus::FAILED:    return task::TaskStatus::FAILED;
-        case StepStatus::CANCELLED: return task::TaskStatus::CANCELLED;
-    }
-    return task::TaskStatus::PENDING;
 }
 
 // ── update-task overall progress (owner 2026-11-06) ──
@@ -4409,7 +4395,17 @@ void AppController::runAutoTaskAsync(wxEvtHandler* wxHandler) {
             // requested while the task was queued must not poison the run.
             cancelRequested_ = false;
             task::TaskStats local;
-            doRunAutoTask(wxHandler, &local);
+            // R7: capture the parent handle ONCE, before the body runs. After
+            // forceRelease() clears current_, this snapshot is the only source
+            // of the parent id used by report keys / child binding.
+            const task::TaskHandle parent = taskQueue_.currentTask();
+            const bool ok = doRunAutoTask(wxHandler, parent, &local);
+            if (!ok && !cancelRequested_.load()) {
+                // A failed pipeline must not be archived/reported as COMPLETED
+                // (the queue only sees flags, not manager.run()'s return).
+                ctx.hasOutcome = true;
+                ctx.outcome = task::TaskStatus::FAILED;
+            }
             ctx.addStats(local);
         }, 1);
 }
@@ -4425,12 +4421,19 @@ void AppController::resumeAutoTaskAsync(wxEvtHandler* wxHandler) {
             // P2: reset cancel flag when the task actually starts running.
             cancelRequested_ = false;
             task::TaskStats local;
-            doResumeAutoTask(wxHandler, &local);
+            const task::TaskHandle parent = taskQueue_.currentTask();
+            const bool ok = doResumeAutoTask(wxHandler, parent, &local);
+            if (!ok && !cancelRequested_.load()) {
+                ctx.hasOutcome = true;
+                ctx.outcome = task::TaskStatus::FAILED;
+            }
             ctx.addStats(local);
         }, 1);
 }
 
-void AppController::doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume, task::TaskStats* stats) {
+bool AppController::doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume,
+                                   const task::TaskHandle& parent,
+                                   task::TaskStats* stats) {
     ScopeGuard<std::atomic<bool>> _guard{isRunning_};
     isRunning_ = true;
     ScopeGuard<std::atomic<int>> _taskGuard{currentTaskType_};
@@ -4438,6 +4441,10 @@ void AppController::doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume, task::T
 
     try {
         std::string baseDir = std::filesystem::path(config_.database_path).parent_path().string();
+        // Declared BEFORE manager: the observer captures it by reference, and
+        // reverse destruction order keeps it alive while manager unwinds.
+        std::set<std::string> publishedKeys;
+        bool warnedEmptyParent = false;
         AutoTaskManager manager(db_, config_, baseDir, &cancelRequested_, &netMon_);
 
         manager.setProgressCallback([wxHandler](const AutoTaskProgress& progress) {
@@ -4452,27 +4459,51 @@ void AppController::doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume, task::T
         });
 
         // Publish the step breakdown as monitoring rows: every persisted step
-        // transition (PENDING→RUNNING→final) replaces the child-task list of
-        // the running AUTO_TASK row (TaskQueue::setChildTasks is mutex-safe;
-        // the observer runs on the queue worker thread).
-        manager.setStepObserver([this](const std::vector<AutoTaskStepInfo>& steps) {
+        // transition (PENDING→RUNNING→final) replaces the child-task list of the
+        // AUTO_TASK row. updateChildTasks (not setChildTasks) is used because
+        // after forceRelease() the parent is already archived and current_ is
+        // empty; it still writes the terminal statuses into historyChildren_.
+        manager.setStepObserver([this, parent, &publishedKeys, &warnedEmptyParent](
+                const std::vector<AutoTaskStepInfo>& steps) {
             std::vector<task::TaskHandle> children;
             children.reserve(steps.size());
             bool updateRunning = false;
             for (std::size_t i = 0; i < steps.size(); ++i) {
                 const AutoTaskStepInfo& step = steps[i];
-                task::TaskHandle child;
-                child.taskId = "auto-" + std::to_string(i + 1) + "-" + step.name;
-                child.type = autoStepTaskType(step.type);
-                child.status = autoStepTaskStatus(step.status);
-                child.targetId = autoStepDisplayName(step.type);
+                task::TaskHandle child = task::makeAutoStepHandle(
+                    i, step.name, autoStepDisplayName(step.type),
+                    task::autoStepTaskType(step.type),
+                    task::autoStepTaskStatus(step.status),
+                    step.steady_started_at, step.steady_completed_at,
+                    parent.taskId);
                 children.push_back(child);
+
+                // One report per executed step, published once (runSteps'
+                // trailing writeState re-notifies the same terminal state).
+                const bool terminal = step.status == StepStatus::COMPLETED ||
+                                      step.status == StepStatus::FAILED ||
+                                      step.status == StepStatus::CANCELLED;
+                if (terminal && !step.steady_completed_at.empty() &&
+                    !child.reportKey.empty() &&
+                    publishedKeys.insert(child.reportKey).second) {
+                    taskReportService_.publish(child, step.stats, step.updateMethods);
+                }
+
                 if (step.type == AutoTaskStepType::UPDATE_ALL &&
                     step.status == StepStatus::RUNNING) {
                     updateRunning = true;
                 }
             }
-            taskQueue_.setChildTasks(std::move(children));
+
+            if (parent.taskId.empty()) {
+                if (!warnedEmptyParent) {
+                    warnedEmptyParent = true;
+                    Logger::write("AutoTask: parent task id unavailable; step rows/reports not bound",
+                                  LogLevel::WARN);
+                }
+            } else {
+                taskQueue_.updateChildTasks(parent.taskId, std::move(children));
+            }
             // The update step's overall progress lives on the queue gauge only
             // while that step runs (owner 2026-11-06: 更新订阅只显示整体进度).
             if (!updateRunning) resetUpdateProgress();
@@ -4500,23 +4531,36 @@ void AppController::doAutoTaskImpl(wxEvtHandler* wxHandler, bool resume, task::T
 
         bool ok = resume ? manager.resume(stats) : manager.run(config_.auto_task.steps, stats);
 
+        // R7 (2026-12-01): a whole-batch network abort only sets
+        // AppController::cancelRequested_ (ProxyBatchTester::
+        // requestBatchCancellation writes externalCancel_), which TaskQueue
+        // never sees. Propagate the task's own observed cancellation so the
+        // parent row/report are archived as CANCELLED instead of COMPLETED.
+        if (cancelRequested_.load()) {
+            taskQueue_.cancelCurrent();
+        }
+
         std::string msg = ok ? "AutoTask completed" : "AutoTask failed";
         if (wxHandler) {
             wxQueueEvent(wxHandler, new StatusUpdateEvent(0, msg));
         }
         Logger::write(msg, ok ? LogLevel::REPORT : LogLevel::ERR);
+        return ok;
     } catch (const std::exception& e) {
         if (wxHandler) {
             wxQueueEvent(wxHandler, new StatusUpdateEvent(0, std::string("AutoTask error: ") + e.what()));
         }
         Logger::write(std::string("doAutoTaskImpl error: ") + e.what(), LogLevel::ERR);
+        return false;
     }
 }
 
-void AppController::doRunAutoTask(wxEvtHandler* wxHandler, task::TaskStats* stats) {
-    doAutoTaskImpl(wxHandler, false, stats);
+bool AppController::doRunAutoTask(wxEvtHandler* wxHandler, const task::TaskHandle& parent,
+                                  task::TaskStats* stats) {
+    return doAutoTaskImpl(wxHandler, false, parent, stats);
 }
 
-void AppController::doResumeAutoTask(wxEvtHandler* wxHandler, task::TaskStats* stats) {
-    doAutoTaskImpl(wxHandler, true, stats);
+bool AppController::doResumeAutoTask(wxEvtHandler* wxHandler, const task::TaskHandle& parent,
+                                     task::TaskStats* stats) {
+    return doAutoTaskImpl(wxHandler, true, parent, stats);
 }

@@ -48,6 +48,11 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
     // 2026-11-26 layout: related fields share one line to keep the hover popup
     // short (taskId / type+targetId / status+durationMinutes / all timestamps).
     out << "taskId: " << handle.taskId << "\n";
+    // 2026-12-01: subtask reports are keyed by a run-unique reportKey; print it
+    // only when it differs from the display id (legacy tasks stay v3-identical).
+    if (!handle.reportKey.empty() && handle.reportKey != handle.taskId) {
+        out << "reportKey: " << handle.reportKey << "\n";
+    }
 
     out << "type: " << taskTypeToString(handle.type);
     if (!handle.targetId.empty()) out << " targetId: " << handle.targetId;
@@ -117,23 +122,24 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
 std::string TaskReportService::publish(const task::TaskHandle& handle,
                                        const task::TaskStats& stats,
                                        const std::string& updateMethods) {
+    const std::string key = handle.reportKey.empty() ? handle.taskId : handle.reportKey;
     const std::string content = formatReport(handle, stats, updateMethods);
-    const std::string filePath = logDir_ + "/report_" + handle.taskId + ".txt";
+    const std::string filePath = logDir_ + "/report_" + key + ".txt";
 
-    std::lock_guard<std::mutex> lock(mutex_);
-
+    // Format + write OUTSIDE the lock: publish now runs on the queue worker
+    // between auto-task steps, and the UI thread must not block on disk I/O.
     {
         std::ofstream file(filePath, std::ios::out | std::ios::trunc | std::ios::binary);
         if (!file.is_open()) {
             Logger::write("TaskReportService: failed to open report file for task " +
-                          handle.taskId + " at " + filePath, LogLevel::WARN);
+                          key + " at " + filePath, LogLevel::WARN);
             return "";
         }
         file << content;
         file.flush();
         if (!file.good()) {
             Logger::write("TaskReportService: failed to write report file for task " +
-                          handle.taskId + " at " + filePath, LogLevel::WARN);
+                          key + " at " + filePath, LogLevel::WARN);
             return "";
         }
     }
@@ -142,18 +148,81 @@ std::string TaskReportService::publish(const task::TaskHandle& handle,
     info.taskId = handle.taskId;
     info.filePath = filePath;
     info.content = content;
-    index_[handle.taskId] = info;
+    std::lock_guard<std::mutex> lock(mutex_);
+    index_[key] = info;   // only after the disk write succeeded
     return filePath;
 }
 
-bool TaskReportService::find(const std::string& taskId, task::TaskReportInfo& out) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    std::unordered_map<std::string, task::TaskReportInfo>::const_iterator it = index_.find(taskId);
+bool TaskReportService::findLocked(const std::string& key, task::TaskReportInfo& out) const {
+    std::unordered_map<std::string, task::TaskReportInfo>::const_iterator it = index_.find(key);
     if (it == index_.end()) {
         return false; // no empty entry inserted; `out` untouched
     }
     out = it->second; // copy under the lock — no pointer escapes
     return true;
+}
+
+bool TaskReportService::find(const std::string& key, task::TaskReportInfo& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return findLocked(key, out);
+}
+
+namespace {
+
+// Append `text` as a block whose trailing newlines collapse to exactly one.
+void appendBlock(std::ostringstream& out, const std::string& text) {
+    std::size_t end = text.size();
+    while (end > 0 && (text[end - 1] == '\n' || text[end - 1] == '\r')) --end;
+    out.write(text.data(), static_cast<std::streamsize>(end));
+    out << "\n";
+}
+
+} // namespace
+
+bool TaskReportService::composeLocked(const std::string& parentKey,
+                                      const std::string& parentLabel,
+                                      const std::vector<task::ReportSectionRef>& sections,
+                                      task::TaskReportInfo& out) const {
+    std::ostringstream body;
+    bool any = false;
+    task::TaskReportInfo parent;
+    const bool hasParent = !parentKey.empty() && findLocked(parentKey, parent);
+    if (hasParent) {
+        if (!parentLabel.empty()) body << parentLabel << "\n";
+        appendBlock(body, parent.content);
+        any = true;
+    }
+
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        const task::ReportSectionRef& section = sections[i];
+        task::TaskReportInfo info;
+        const bool hasSection = !section.reportKey.empty() && findLocked(section.reportKey, info);
+        if (any) body << "\n";   // exactly one blank line between blocks
+        body << "---- " << section.label << " ----\n";
+        if (hasSection) {
+            appendBlock(body, info.content);
+        } else {
+            body << "(no report)\n";
+        }
+        any = true;
+    }
+
+    if (!any) return false;   // nothing to show: leave `out` untouched
+
+    task::TaskReportInfo composed;
+    composed.taskId = parentKey;
+    composed.filePath = hasParent ? parent.filePath : std::string();
+    composed.content = body.str();
+    out = composed;
+    return true;
+}
+
+bool TaskReportService::compose(const std::string& parentKey,
+                                const std::string& parentLabel,
+                                const std::vector<task::ReportSectionRef>& sections,
+                                task::TaskReportInfo& out) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return composeLocked(parentKey, parentLabel, sections, out);
 }
 
 } // namespace task

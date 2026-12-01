@@ -9,35 +9,31 @@
 #include <sqlite3.h>
 #include "ConfigReader.h"
 #include "SubitemUpdaterV2.h"   // UpdateProgressObserver snapshot type (v1.2.6 §14.1)
+#include "task/AutoStepKind.h"
 #include "task/TaskType.h"
 
 class NetworkMonitor;
 class ProxyBatchTester;
 
-enum class AutoTaskStepType {
-    UPDATE_ALL,
-    TEST_ALL,
-    DEDUP,
-    SYNC,
-    EXPORT,
-    RESOLVE_REGION
-};
-
-enum class StepStatus {
-    PENDING,
-    RUNNING,
-    COMPLETED,
-    FAILED,
-    CANCELLED
-};
+// 2026-12-01（autotask step reports）：枚举本体移到 task/AutoStepKind.h，
+// 纯函数单测可只依赖该轻量头；此处用别名保持既有源码名字不变。
+using AutoTaskStepType = task::AutoStepKind;
+using StepStatus = task::AutoStepStatus;
 
 struct AutoTaskStepInfo {
     AutoTaskStepType type;
     std::string name;
     StepStatus status;
     std::string error;
-    std::string started_at;
-    std::string completed_at;
+    std::string started_at;      // 墙钟 %Y-%m-%dT%H:%M:%S（状态文件持久化用）
+    std::string completed_at;    // 墙钟（同上）
+    // 2026-12-01 autotask step reports (NOT persisted: a steady_clock tick is
+    // meaningless across processes, so a resumed run can never fabricate a
+    // duration for a step it did not execute).
+    std::string steady_started_at;    // steady tick 十进制
+    std::string steady_completed_at;  // steady tick 十进制
+    task::TaskStats stats;            // 步骤统计出参（子报告 statistics 节）
+    std::string updateMethods;        // 仅 update_all 步骤
 };
 
 struct AutoTaskState {
@@ -128,14 +124,16 @@ public:
 
 private:
     bool runSteps();
-    bool executeStep(const AutoTaskStepInfo& step, int stepIndex);
+    bool executeStep(AutoTaskStepInfo& step, int stepIndex);
     void notifyStepObserver();
-    bool stepUpdateAll();
-    bool stepTestAll();
-    bool stepDedup();
-    bool stepSync();
-    bool stepExport();
-    bool stepResolveRegions();
+    // 2026-12-01 autotask step reports: the bodies fill `stats` (nullptr
+    // tolerant) so the step observer can publish one report per subtask.
+    bool stepUpdateAll(task::TaskStats* stats, std::string* updateMethods);
+    bool stepTestAll(task::TaskStats* stats);
+    bool stepDedup(task::TaskStats* stats);
+    bool stepSync(task::TaskStats* stats);
+    bool stepExport(task::TaskStats* stats);
+    bool stepResolveRegions(task::TaskStats* stats);
 
     void writeState();
     std::string getCurrentTimestamp();
