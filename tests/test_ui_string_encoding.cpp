@@ -316,3 +316,126 @@ TEST_F(UiStringScanTest, NoNarrowNonAsciiLiteralsInUiLayer) {
         << "label assert). Use L\"...\" or wxString::FromUTF8(u8\"...\").\n"
         << report;
 }
+
+// ---------------------------------------------------------------------------
+// 2026-11-30 Win7 mojibake guard (#2): 禁止把 i18n::wx() 的临时 wxString
+// 存进 const wchar_t*。
+//
+// i18n::wx() 按值返回 wxString（临时对象）。隐式转成 const wchar_t* 后，临时
+// 对象在初始化语句结束时销毁 -> 指针悬垂。Win10 上常能「侥幸」读到未被复用的
+// 堆内存而看似正常，Win7 堆复用后整列文字变乱码（ConfigDialog「占位符速查表」
+// 说明列即此根因，2026-11-30 由 Win7 实机截图暴露）。
+//
+// 正确来源是 i18n::w(...)：它返回进程内静态存储的宽串指针，永不解引用悬垂。
+//
+// 扫描规则（行级，跳过注释）：
+//   A. 同一行既出现 `const wchar_t` 又出现 `i18n::wx(`  -> 违规
+//   B. 聚合初始化行（{ 开头）含 `L"` 与 `i18n::wx(`   -> 违规
+//      （宽字面量与临时 wxString 混在同一大括号初值列表里，说明在初始化
+//        wchar_t* 成员数组，正是本反模式）
+// ---------------------------------------------------------------------------
+
+namespace {
+
+bool containsBoth(const std::string& line, const char* a, const char* b) {
+    return line.find(a) != std::string::npos && line.find(b) != std::string::npos;
+}
+
+std::string trimLeft(const std::string& s) {
+    std::size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r')) {
+        ++i;
+    }
+    return s.substr(i);
+}
+
+std::vector<Violation> scanWxTemporaryIntoWcharPtr(const std::string& path,
+                                                   const std::string& src) {
+    std::vector<Violation> out;
+    std::size_t pos = 0;
+    int line = 0;
+    while (pos <= src.size()) {
+        std::size_t nl = src.find('\n', pos);
+        const std::size_t end = (nl == std::string::npos) ? src.size() : nl;
+        const std::string raw = src.substr(pos, end - pos);
+        ++line;
+
+        const std::string code = trimLeft(raw);
+        const bool isComment = code.rfind("//", 0) == 0 || code.rfind("*", 0) == 0;
+
+        if (!isComment && code.find("i18n::wx(") != std::string::npos) {
+            bool violation = false;
+            if (code.find("const wchar_t") != std::string::npos) {
+                violation = true;   // 规则 A
+            } else if (!code.empty() && code[0] == '{'
+                       && containsBoth(code, "L\"", "i18n::wx(")) {
+                violation = true;   // 规则 B
+            }
+            if (violation) {
+                Violation v;
+                v.file = path;
+                v.line = line;
+                v.literal = code;
+                out.push_back(v);
+            }
+        }
+
+        if (nl == std::string::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+    return out;
+}
+
+} // namespace
+
+TEST(UiI18nWxTemporarySelfCheck, DetectsTemporaryStoredAsWcharPointer) {
+    const std::string sample =
+        "static const VarRow kVars[] = {\n"
+        "    { L\"${a}\", i18n::wx(i18n::StrId::X) },\n"
+        "};\n"
+        "const wchar_t* p = i18n::wx(i18n::StrId::Y);\n"
+        "// { L\"${b}\", i18n::wx(i18n::StrId::Z) } 注释里的不算\n"
+        "const wchar_t* ok = i18n::w(i18n::StrId::W);\n"
+        "list_->InsertColumn(0, i18n::wx(i18n::StrId::V));\n";
+
+    const std::vector<Violation> found = scanWxTemporaryIntoWcharPtr("sample.cpp", sample);
+    ASSERT_EQ(found.size(), 2u);
+    EXPECT_EQ(found[0].line, 2);
+    EXPECT_EQ(found[1].line, 4);
+}
+
+TEST(UiI18nWxTemporaryScanTest, NoTemporaryWxStringStoredAsWcharPointerInUi) {
+    const std::filesystem::path root =
+        std::filesystem::path(VALIDPROXY_SOURCE_DIR) / "src" / "ui";
+    ASSERT_TRUE(std::filesystem::exists(root)) << "missing UI source dir: " << root.string();
+
+    std::string report;
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator(root)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::filesystem::path& file = entry.path();
+        const std::string ext = file.extension().string();
+        if (ext != ".cpp" && ext != ".h") {
+            continue;
+        }
+        const std::string text = readFile(file);
+        if (text.empty()) {
+            continue;
+        }
+        const std::vector<Violation> found =
+            scanWxTemporaryIntoWcharPtr(file.filename().string(), text);
+        for (const Violation& v : found) {
+            report += v.file + ":" + std::to_string(v.line) + ": " + v.literal + "\n";
+        }
+    }
+
+    EXPECT_TRUE(report.empty())
+        << "i18n::wx() returns a TEMPORARY wxString; converting it to const wchar_t*\n"
+        << "leaves a dangling pointer (Win10 may appear fine, Win7 shows mojibake).\n"
+        << "Use i18n::w(...) (static storage) instead.\n"
+        << report;
+}

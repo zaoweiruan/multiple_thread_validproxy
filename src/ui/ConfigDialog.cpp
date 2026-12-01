@@ -1365,16 +1365,20 @@ void ConfigDialog::populateBundleVarTable() {
     if (bundleVarTable_ == nullptr) return;
 
     // 顺序与说明对齐 ConfigBuilder::variablesToMap()（src/config/ConfigBuilder.cpp:35-46）
+    // 注意：desc 必须用 i18n::w(...)——它返回静态存储的宽串指针，进程内永不悬垂。
+    // 不能用 i18n::wx(...)：后者返回临时 wxString，隐式转成 const wchar_t* 后，
+    // 临时对象在初始化语句结束时销毁，desc 即悬垂指针（Win10 侥幸读到未复用内存而看似
+    // 正常，Win7 堆复用后显示为乱码——本 bug 的根因）。
     struct VarRow { const wchar_t* name; const wchar_t* desc; };
     static const VarRow kVars[] = {
-        { L"${socksPort}",          i18n::wx(i18n::StrId::ConfigDialog_SOCKSInboundPortInt) },
-        { L"${apiPort}",             i18n::wx(i18n::StrId::ConfigDialog_APIPortIntXray) },
-        { L"${probeUrl}",            i18n::wx(i18n::StrId::ConfigDialog_ProbeURLString) },
-        { L"${observatoryInterval}", i18n::wx(i18n::StrId::ConfigDialog_ObservatoryIntervalIntMs) },
-        { L"${balancerStrategy}",    i18n::wx(i18n::StrId::ConfigDialog_LoadBalancingStrategyString) },
-        { L"${enableObservatory}",   i18n::wx(i18n::StrId::ConfigDialog_EnableObservatoryTrueFalse) },
-        { L"${enableCnDirect}",      i18n::wx(i18n::StrId::ConfigDialog_EnableCNDirectRouting) },
-        { L"${blockQuic}",           i18n::wx(i18n::StrId::ConfigDialog_BlockQUICTrueFalse) }
+        { L"${socksPort}",          i18n::w(i18n::StrId::ConfigDialog_SOCKSInboundPortInt) },
+        { L"${apiPort}",             i18n::w(i18n::StrId::ConfigDialog_APIPortIntXray) },
+        { L"${probeUrl}",            i18n::w(i18n::StrId::ConfigDialog_ProbeURLString) },
+        { L"${observatoryInterval}", i18n::w(i18n::StrId::ConfigDialog_ObservatoryIntervalIntMs) },
+        { L"${balancerStrategy}",    i18n::w(i18n::StrId::ConfigDialog_LoadBalancingStrategyString) },
+        { L"${enableObservatory}",   i18n::w(i18n::StrId::ConfigDialog_EnableObservatoryTrueFalse) },
+        { L"${enableCnDirect}",      i18n::w(i18n::StrId::ConfigDialog_EnableCNDirectRouting) },
+        { L"${blockQuic}",           i18n::w(i18n::StrId::ConfigDialog_BlockQUICTrueFalse) }
     };
     const int count = static_cast<int>(sizeof(kVars) / sizeof(kVars[0]));
 
