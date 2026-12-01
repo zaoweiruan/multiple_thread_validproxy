@@ -60,24 +60,14 @@ endif()
 
 project(multiple_thread_validproxy VERSION 1.6.2 LANGUAGES CXX)
 
-# Prebuilt vcpkg static archives (Boost.JSON, Catch2) were compiled against a
-# posix-threads MinGW and reference pthread_mutex_* symbols. msvcrt-win32 has
-# no libwinpthread, so provide a tiny Win32-critical-section shim on ALL
-# targets (harmless when the symbols are not actually referenced).
+# Prebuilt vcpkg static archives (Boost.JSON, Catch2) reference pthread_mutex_*.
+# msvcrt-win32 has no libwinpthread on the link line for dynamic-CRT test targets
+# (static libwinpthread.a drags in UCRT exit wrappers -> link failure), so provide
+# a tiny shim. It MUST lazily initialize PTHREAD_MUTEX_INITIALIZER (-1), otherwise
+# static std::mutex (boost::system::error_category) crashes at shutdown with
+# 0xC0000005 on Win7 (2026-11-27 VM crash).
 if(VALIDPROXY_TOOLCHAIN STREQUAL "msvcrt-win32")
     add_library(vp_pthread_shim STATIC src/platform/pthread_win32_shim.cpp)
-endif()
-
-if(VALIDPROXY_TOOLCHAIN STREQUAL "msvcrt-win32")
-    # Link the shim into EVERY executable: prebuilt vcpkg static archives
-    # (Boost.JSON / Catch2) reference pthread_mutex_* from their posix-threads
-    # build; win32-threads has no libwinpthread to satisfy them.
-    # Use a plain absolute-path string via `link_libraries` (NOT a target name
-    # and NOT an add_link_options flag): a target would break googletest's
-    # install export set, and a LINK_FLAGS entry lands BEFORE the objects on the
-    # command line so the linker discards it before seeing pthread refs.
-    # A path string is appended at the END of LINK_LIBRARIES for every target,
-    # including imported GTest/Catch2 consumers.
     link_libraries("${CMAKE_BINARY_DIR}/libvp_pthread_shim.a")
 endif()
 
@@ -643,9 +633,6 @@ target_link_libraries(validproxy-cli PRIVATE
     -ldbghelp
     -lws2_32
 )
-if(TARGET vp_pthread_shim)
-    target_link_libraries(validproxy-cli PRIVATE vp_pthread_shim)
-endif()
 add_dependencies(validproxy-cli update_version_h)
 
 # Force CLI output to bin (override global setting for tests)
@@ -784,6 +771,7 @@ if(wxWidgets_FOUND)
     # ===== GUI target (WIN32 subsystem) =====
     add_executable(validproxy
         src/main_gui.cpp
+        src/platform/ExitTlsGuard.cpp
         ${CORE_SOURCES}
         ${UI_SOURCES}
     )
@@ -824,9 +812,6 @@ add_dependencies(validproxy update_version_h)
         wx::wxpropgrid
         wx::wxnet
     )
-    if(TARGET vp_pthread_shim)
-        target_link_libraries(validproxy PRIVATE vp_pthread_shim)
-    endif()
 
     # Add include directory for wx headers (dynamic variant headers)
     target_include_directories(validproxy PRIVATE "${WX_VCPKG_DIR}/include")
@@ -1016,6 +1001,36 @@ set_target_properties(test_task_type PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
 )
 add_test(NAME TaskTypeLabelTest COMMAND test_task_type)
+
+# msvcrt-win32 pthread 兼容回归：静态初始化 mutex 的惰性初始化 / pthread_once。
+# 用独立可执行文件（不链接 gtest）：本工具链的 gtest 静态库与 libmingw32 的
+# Exit/quick_exit 存在既有 CRT 链接冲突，与本回归无关。
+if(VALIDPROXY_TOOLCHAIN STREQUAL "msvcrt-win32")
+    add_executable(test_pthread_win32_shim tests/test_pthread_win32_shim.cpp)
+    set_target_properties(test_pthread_win32_shim PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+    )
+    add_test(NAME PthreadWin32ShimTest COMMAND test_pthread_win32_shim)
+
+    # 进程退出阶段 thread_local 析构顺序回归（Win7 关闭崩溃根因，2026-11-27）。
+    # MinGW-w64 >= 15 的 CRT 在 atexit 队列最底部才跑主线程 thread_local 析构，
+    # 晚于 wx 静态 wxCriticalSection 的析构；platform::suppressMainThreadTlsDtorsAtProcessExit()
+    # 必须在 main 返回前调用。输出出现 VIOLATION 即回归。
+    add_executable(test_exit_tls_order tests/test_exit_tls_order.cpp src/platform/ExitTlsGuard.cpp)
+    target_include_directories(test_exit_tls_order PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    set_target_properties(test_exit_tls_order PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+    )
+    add_test(NAME ExitTlsOrderGuardTest COMMAND test_exit_tls_order)
+    set_tests_properties(ExitTlsOrderGuardTest PROPERTIES
+        PASS_REGULAR_EXPRESSION "setup done \\(guarded\\)"
+        FAIL_REGULAR_EXPRESSION "VIOLATION"
+    )
+endif()
 
 # task-report-hover Task 1: task::TaskStats + TaskContext::addStats (header-only)
 add_executable(test_task_stats tests/test_task_stats.cpp)
@@ -2422,10 +2437,6 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
             Catch2::Catch2
             uiautomationcore oleaut32 uuid
             user32 gdi32 gdiplus shell32 ws2_32 iphlpapi)
-        if(TARGET vp_pthread_shim)
-            target_link_libraries(UITests PRIVATE vp_pthread_shim)
-        endif()
-
         # Catch2 来自 vcpkg 预编译静态库；若它由另一版本 GCC 编出（本机为
         # E:/w64devkit GCC 14.2，而 clion-msvcrt 工具链是 GCC 15.2），两份
         # libstdc++ 的 inline 符号 `std::type_info::operator==` 会重复定义，
