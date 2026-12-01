@@ -19,6 +19,11 @@
 //
 // Only compiled for the msvcrt-win32 toolchain. Other toolchains link the real
 // winpthread and never see these symbols.
+// The CRT headers provide an inline _Exit unless __CRT__NO_INLINE is defined.
+// Under -O2+ that inline form is an external definition (conflicts with the
+// one below); under -O0 it is static, so gtest's reference would be unresolved.
+// Suppress the inline form in this TU and provide the single extern "C" symbol.
+#define __CRT__NO_INLINE
 #include <windows.h>
 #include <process.h>   // _exit (msvcrt-backed _Exit shim below)
 
