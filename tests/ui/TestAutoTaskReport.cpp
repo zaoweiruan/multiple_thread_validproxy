@@ -245,6 +245,11 @@ HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title
         if (::IsIconic(hMain) || !::IsWindowVisible(hMain)) {
             restoreFrame(hMain);
         }
+        if (!isRowSelected(hList, row)) {
+            // A refresh/restore or the startup tray-minimise can drop the
+            // selection; re-select so the dwell can arm again.
+            clickRow(hList, row);
+        }
         POINT pt{};
         if (listRowCenterScreen(hList, row, &pt)) {
             ::SetCursorPos(pt.x, pt.y);
