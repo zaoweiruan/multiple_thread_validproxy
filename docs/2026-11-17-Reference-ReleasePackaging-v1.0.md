@@ -3,7 +3,7 @@ title: "reference: 发布打包规范（Release Assets & 工具链口径）"
 type: reference
 status: maintained
 date: 2026-11-17
-updated: 2026-11-27
+updated: 2026-12-02
 module: build-system
 version: v1.1
 ---
@@ -13,6 +13,7 @@ version: v1.1
 > 目标读者：发布构建的维护者 / AI Agent。**后续所有版本发布一律遵照本文件执行。**
 > 执行脚本：`scripts/package-win7-release.ps1`（本规范的可执行版本）。
 > 变更本规范需同步更新脚本与本文件。
+> 流程规范入口：`docs/DEV-PROCESS.md` **规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」**。
 
 ---
 

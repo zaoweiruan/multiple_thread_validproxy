@@ -1,8 +1,9 @@
 # 开发流程规范 (Development Process Rules)
 
-> 版本: v1.3  
+> 版本: v1.4  
 > 创建日期: 2026-05-11  
-> 最后更新: 2026-11-06（v1.3 新增「只使用环境中的 DLL，禁止复制依赖 DLL」核心规则；
+> 最后更新: 2026-12-02（v1.4 新增规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」；
+> v1.3 新增「只使用环境中的 DLL，禁止复制依赖 DLL」核心规则；
 v1.2 新增「非本会话源码变更不得修改」「库表 Schema 变更基准」「高危数据重建命令」三条核心规则）
 
 ---
@@ -122,6 +123,47 @@ E:\eclipse_workspace\multiple_thread_validproxy\scripts\sync_db_schema.sql
 > **当前冲突（待对齐）**：`CMakeLists.txt` 的 `copy_wx_dlls()`（370-434 行）仍在构建时
 > 将 wxWidgets 动态 DLL 复制到 `bin\`。本规则生效后，该函数应被移除或改造为「仅校验
 > 环境存在、不复制」；对齐属代码变更，须按 §6.1 文档先行另立变更。
+
+---
+
+### **规则 6：默认发布构建为 Release 全静态，产物固定两个 EXE**
+
+**规范**：
+- 默认工具链 `msvcrt-win32`（MinGW-Builds GCC 16.2 / MSVCRT / win32 threads）下的
+  **Release 构建是唯一的发布口径**：GUI/CLI 均 `-static` 全静态，只依赖系统 DLL。
+- 构建命令（默认，逐条执行并检查退出码）：
+
+  ```powershell
+  cmake --preset release
+  cmake --build --preset release --parallel 6
+  ```
+
+- 发布产物固定为 **2 个文件，不生成压缩包、不附带任何依赖 DLL**：
+  - `bin/validproxy.exe`（GUI）
+  - `bin/validproxy-cli.exe`（CLI）
+- 导入表只允许系统 DLL（`msvcrt.dll` + KERNEL32/USER32/…）；禁止出现
+  `libwinpthread-1.dll`、`libstdc++-6.dll`、`libgcc_s_*.dll`、`wx*.dll`、
+  `api-ms-win-crt-*`、`ucrtbase.dll`（规则 5 的延伸）。
+- 发布前必须通过打包校验（EXIT 0 才可发布）：
+
+  ```powershell
+  powershell -File scripts/package-win7-release.ps1
+  ```
+
+- **版本标识**：产物自报 `Git tag` / `Git commit` / `Runtime ABI`；发布构建前必须先提交
+  工作区（否则版本带 `-dirty`，且 `Git commit` 不指向可复现的提交）。
+  核对：`bin\validproxy-cli.exe -v` 应显示 `Runtime ABI: msvcrt (MSVCRT)`、
+  `Git commit: <短哈希>`、`Dirty: 0`。
+- `Debug` 构建（`cmake --preset debug`，`build-msvcrt-win32-debug`）**只用于开发/测试**，
+  不得作为发布产物；Release 构建会把测试可执行文件输出到共享的 `tests/` 目录
+  （与 Debug 同名，属既有约定）。
+
+**适用范围**：`CMakePresets.json`（`release` 预设）、`scripts/package-win7-release.ps1`、
+`docs/2026-11-17-Reference-ReleasePackaging-v1.0.md`、发布资产上传流程。
+
+**原因**：全静态 EXE 只依赖系统 DLL，可直接在无 MinGW 运行时、无 UCRT 更新的
+Windows 7 SP1 上运行；同时避免 CRT 混用（UCRT/MSVCRT、不同 GCC 版本）导致的
+`0xC0000374` 堆损坏（2026-12-01 Catch2/wx 事故）。
 
 ---
 
