@@ -17,6 +17,8 @@ updated: 2026-12-01
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-TaskMonitorRefreshDedup-v1.0.md | **任务列表刷新去抖** — 按行可见字段签名跳过每秒全量重建；进度不进签名；重建期间忽略 motion/leave；验证=UI_AUTOTASKREPORT 6 连跑、UI 18/18、非 UI 70/70 |
+| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-TaskMonitorRefreshDedup-v1.0.md | **上述实现计划** — P1 签名/跳过重建、P2 伪事件屏蔽、P3 dwell 用例稳定化、P4 门禁 |
 | 2026-12-02 | rules | docs/DEV-PROCESS.md | **v1.4 新增规则 6：默认发布构建为 Release 全静态** — `cmake --preset release` 产物固定 `bin/validproxy.exe` + `bin/validproxy-cli.exe`（无 zip/无依赖 DLL）；导入表禁项；`package-win7-release.ps1` EXIT 0 才可发布；发布前先提交，版本记录 `Git tag`/`Git commit`/`Runtime ABI`；Debug 仅开发测试 |
 | 2026-12-02 | spec | docs/specs/2026-12-02-Spec-TaskReportHoverDwell-v1.0.md | **任务报告浮层触发条件：选中 + 悬停 2 秒** — 严格 AND；换行重置、1 s 刷新不重置（按报告键计时）；点击即选中并计时；`selectedKey_` 按报告键恢复 + `rebuilding_` 屏蔽重建选中事件；验证=UI_AUTOTASKREPORT 连跑 6 次、完整 UI 18/18、非 UI 70/70 |
 | 2026-12-02 | plan | docs/plans/2026-12-02-Plan-TaskReportHoverDwell-v1.0.md | **上述实现计划** — P1 面板状态 / P2 触发逻辑 / P3 UI 用例（点击选中 + 2 s dwell）/ P4 门禁与登记 |

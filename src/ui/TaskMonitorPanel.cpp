@@ -9,6 +9,7 @@
 #include <chrono>
 #include <functional>
 #include <map>
+#include <sstream>
 #include <string>
 
 #include "AppController.h"
@@ -44,6 +45,33 @@ const int kPopupMaxWorkAreaPercentY = 80;
 
 // Popup anchor offset from the trigger point (cursor / focused row).
 const int kPopupAnchorOffset = 8;
+
+// 2026-12-02: signature of every field the LIST ROWS render (plus order).
+// The 1 s refresh used to DeleteAllItems unconditionally, which reset scroll
+// position and hover on the bottom rows; skipping the rebuild when nothing
+// row-visible changed keeps the list (and the 2 s dwell) stable. Progress
+// counters are intentionally excluded: they only drive the label above the
+// list, not the rows, so a running task's progress ticks do not rebuild it.
+void appendRowSignature(std::ostringstream& out, const task::TaskHandle& h) {
+    out << h.taskId << '|' << static_cast<int>(h.status) << '|' << h.reportKey
+        << '|' << h.targetId << '|' << h.priority << '|' << h.createdAt
+        << '|' << h.parentTaskId << '\n';
+}
+
+std::string listSignature(const task::TaskQueueSnapshot& snap) {
+    std::ostringstream out;
+    out << "current:\n";
+    appendRowSignature(out, snap.current);
+    out << "children:\n";
+    for (const task::TaskHandle& h : snap.children) appendRowSignature(out, h);
+    out << "pending:\n";
+    for (const task::TaskHandle& h : snap.pending) appendRowSignature(out, h);
+    out << "history:\n";
+    for (const task::TaskHandle& h : snap.history) appendRowSignature(out, h);
+    out << "historyChildren:\n";
+    for (const task::TaskHandle& h : snap.historyChildren) appendRowSignature(out, h);
+    return out.str();
+}
 
 // Hover report popup. A plain wxPopupTransientWindow dismisses itself the
 // moment it loses activation (WM_ACTIVATE WA_INACTIVE → DismissOnDeactivate),
@@ -226,6 +254,16 @@ void TaskMonitorPanel::refreshNow() {
         }
         currentInfo_->SetLabel(line);
     }
+
+    // 2026-12-02: rebuild ONLY when a row-visible field changed. The previous
+    // unconditional DeleteAllItems every second reset the scroll position and
+    // hover on the bottom rows, making the 2 s dwell practically unreachable.
+    const std::string sig = listSignature(snap);
+    if (listBuilt_ && sig == lastListSignature_) {
+        updateButtonStates(snap);
+        return;
+    }
+    lastListSignature_ = sig;
 
     // ── task list: RUNNING first, then children, pending (snapshot order ==
     // dequeue order, do NOT re-sort), then FINISHED records (newest first).
@@ -424,6 +462,7 @@ void TaskMonitorPanel::refreshNow() {
         if (!keep) hideReportPopup();
     }
 
+    listBuilt_ = true;
     updateButtonStates(snap);
 }
 
@@ -692,6 +731,12 @@ void TaskMonitorPanel::onCancelAll(wxCommandEvent&) {
 //  the popup is dismissed on mouse leave / non-finished row / missing report.
 // -------------------------------------------------------------------
 void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
+    // Rebuild churn (DeleteAllItems) can synthesise motion/leave events; they
+    // are not user input and must not cancel the dwell or hide the popup.
+    if (rebuilding_) {
+        event.Skip();
+        return;
+    }
     const wxPoint pos = event.GetPosition();
     int hitFlags = 0;
     const long hit = pendingList_->HitTest(pos, hitFlags);
@@ -903,6 +948,10 @@ void TaskMonitorPanel::onPanelMouseDown(wxMouseEvent& event) {
 }
 
 void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
+    if (rebuilding_) {
+        event.Skip();
+        return;
+    }
     // The list fires a spurious wxEVT_LEAVE_WINDOW as a side effect of the
     // popup being shown (the topmost popup re-evaluates the window under the
     // cursor, so IsMouseInWindow()/WindowFromPoint no longer reports the list

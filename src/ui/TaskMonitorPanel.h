@@ -147,6 +147,11 @@ private:
     // churn must not be mistaken for a user selection change (it would cancel
     // and restart the 2 s dwell every second).
     bool rebuilding_{false};
+    // 2026-12-02: the list is only rebuilt when a row-visible field changed.
+    // A full DeleteAllItems every second reset scrolling and made the 2 s
+    // dwell nearly impossible on the bottom rows.
+    std::string lastListSignature_;
+    bool listBuilt_{false};
 
     // 2026-12-02 dwell gating (selected row + 2 s hover).
     wxTimer* dwellTimer_{nullptr};

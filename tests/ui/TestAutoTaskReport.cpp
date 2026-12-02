@@ -676,6 +676,17 @@ TEST_CASE("Report popup needs a selected row and a 2 s dwell", "[autotaskreport]
     bool shown = false;
     const DWORD dwellStart = ::GetTickCount();
     while (static_cast<int>(::GetTickCount() - dwellStart) < 6000) {
+        // The fresh sandbox can minimise to the tray ~1 s after launch; a
+        // hidden frame means the cursor is not over the list and no hover
+        // events reach the panel. Restore it like the other hover helper.
+        if (::IsIconic(hMain) || !::IsWindowVisible(hMain)) {
+            restoreFrame(hMain);
+        }
+        if (!isRowSelected(hList, row)) {
+            // A refresh/restore or the startup tray-minimise can drop the
+            // selection; re-select so the dwell gate can arm again.
+            clickRow(hList, row);
+        }
         hoverOnce();
         if (findReportPopup(app.pid(), title) != nullptr) {
             shown = true;
