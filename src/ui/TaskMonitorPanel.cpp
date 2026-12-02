@@ -28,6 +28,9 @@ namespace {
 // handled here), and this task's change set is limited to TaskMonitorPanel.*.
 // wxID_HIGHEST == 6000 → 7505; the UiControlIds block uses +1500..+1504.
 const int kCtxViewReport = wxID_HIGHEST + 1505;
+// 2026-12-02 dwell gating: popup needs the row selected + 2 s of hover.
+const int kDwellTimerId = wxID_HIGHEST + 1506;
+constexpr int kHoverDwellMs = 2000;
 
 // Report popup sizing (2026-11-26): the popup adapts to its content instead of
 // the former fixed 560x420. The computed text extent + padding is clamped to
@@ -159,6 +162,9 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     // the popup is bound to the same leave handler (hideReportPopup).
     pendingList_->Bind(wxEVT_MOTION, &TaskMonitorPanel::onListMotion, this);
     pendingList_->Bind(wxEVT_LEAVE_WINDOW, &TaskMonitorPanel::onListLeave, this);
+    // 2026-12-02: clicking a row is the "select" half of the popup gate; arm
+    // the dwell here so it never depends on the selection event's timing.
+    pendingList_->Bind(wxEVT_LEFT_DOWN, &TaskMonitorPanel::onRowMouseDown, this);
     // Context menu (spec 2026-11-06 §3.3): wxEVT_CONTEXT_MENU handles both row
     // and blank-space right-clicks with one entry point (on wxMSW, row right-
     // clicks fire ITEM_RIGHT_CLICK *and* propagate WM_CONTEXTMENU, so binding
@@ -179,6 +185,10 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     Bind(wxEVT_MENU, &TaskMonitorPanel::onContextCommand, this, ID_TASK_CTX_CANCEL_ALL);
     Bind(wxEVT_MENU, &TaskMonitorPanel::onContextCommand, this, ID_TASK_CTX_TERM_ONE);
     Bind(wxEVT_MENU, &TaskMonitorPanel::onContextCommand, this, kCtxViewReport);
+
+    // 2026-12-02: dwell timer for the report popup (selected row + 2 s hover).
+    dwellTimer_ = new wxTimer(this, kDwellTimerId);
+    Bind(wxEVT_TIMER, &TaskMonitorPanel::onDwellTimer, this, kDwellTimerId);
 
     updateButtonStates(task::TaskQueueSnapshot());   // start fully disabled
 }
@@ -226,17 +236,11 @@ void TaskMonitorPanel::refreshNow() {
     // both, so remember the selected row's taskId + the first visible item
     // and restore by ID afterwards (spec §3.2 — with 200 finished rows a
     // per-second selection loss is unusable).
-    wxString keepSelectedKey;
+    const std::string keepSelectedKey = selectedKey_;
     long keepTop = 0;
-    if (selectedRow_ >= 0 && selectedRow_ < static_cast<long>(pendingIds_.size())) {
-        const std::string& key =
-            (rowReportKeys_.size() == pendingIds_.size())
-                ? rowReportKeys_[static_cast<std::size_t>(selectedRow_)]
-                : pendingIds_[static_cast<std::size_t>(selectedRow_)];
-        keepSelectedKey = wxString::FromUTF8(key.c_str());
-    }
     keepTop = pendingList_->GetTopItem();
 
+    rebuilding_ = true;
     pendingList_->DeleteAllItems();
     selectedRow_ = -1;
     pendingIds_.clear();
@@ -338,21 +342,49 @@ void TaskMonitorPanel::refreshNow() {
     }
 
     // Restore selection + scroll by taskId (rows shifted; index is stale).
-    if (!keepSelectedKey.empty()) {
+    bool selectionRestored = false;
+    if (!keepSelectedKey.empty() && rowReportKeys_.size() == pendingIds_.size()) {
+        for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
+            if (rowReportKeys_[i] == keepSelectedKey) {
+                selectedRow_ = static_cast<long>(i);
+                pendingList_->SetItemState(selectedRow_,
+                                           wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                                           wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+                selectedKey_ = keepSelectedKey;
+                selectionRestored = true;
+                break;
+            }
+        }
+    }
+    if (!selectionRestored) {
+        selectedRow_ = -1;
+        selectedKey_.clear();
+    }
+    rebuilding_ = false;
+    if (keepTop > 0 && keepTop < pendingList_->GetItemCount()) {
+        pendingList_->EnsureVisible(keepTop);
+    }
+
+    // 2026-12-02 dwell gating: the 2 s timer is wall-clock and must survive the
+    // 1 s rebuild, but the row index must be re-resolved by report key; if the
+    // row left the list the dwell is cancelled.
+    if (!dwellKey_.empty()) {
+        long resolved = -1;
         if (rowReportKeys_.size() == pendingIds_.size()) {
             for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
-                if (rowReportKeys_[i] == std::string(keepSelectedKey.utf8_str())) {
-                    selectedRow_ = static_cast<long>(i);
-                    pendingList_->SetItemState(selectedRow_,
-                                               wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
-                                               wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+                if (rowReportKeys_[i] == dwellKey_) {
+                    resolved = static_cast<long>(i);
                     break;
                 }
             }
         }
-    }
-    if (keepTop > 0 && keepTop < pendingList_->GetItemCount()) {
-        pendingList_->EnsureVisible(keepTop);
+        if (resolved < 0) {
+            cancelDwell();
+            lastHitRow_ = -1;
+        } else {
+            dwellRow_ = resolved;
+            lastHitRow_ = resolved;
+        }
     }
 
     // ── hovered report popup: fixed-order conditional hide ──────────────
@@ -576,11 +608,38 @@ std::string TaskMonitorPanel::selectedTaskId() const {
 }
 
 void TaskMonitorPanel::onItemSelected(wxListEvent& event) {
+    // Refresh churn (DeleteAllItems / restore SetItemState) is not a user
+    // selection change: ignore it, otherwise the dwell restarts every second.
+    if (rebuilding_) {
+        event.Skip();
+        return;
+    }
+    // Deselection (a new click on another row, or an explicit deselect) clears
+    // the identity first; the SELECTED event that follows sets the new key.
+    if (event.GetEventType() == wxEVT_LIST_ITEM_DESELECTED) {
+        selectedRow_ = -1;
+        selectedKey_.clear();
+        cancelDwell();
+        updateButtonStates(controller_->getTaskQueueSnapshot());
+        event.Skip();
+        return;
+    }
     selectedRow_ = event.GetIndex();
-    // Deselection events carry -1; clamp guards against stale indices.
+    // Stale indices (row rebuilds) are treated as "no selection".
     if (selectedRow_ >= static_cast<long>(pendingIds_.size())) selectedRow_ = -1;
+    selectedKey_.clear();
+    if (selectedRow_ >= 0 && rowReportKeys_.size() == pendingIds_.size()) {
+        selectedKey_ = rowReportKeys_[static_cast<std::size_t>(selectedRow_)];
+    }
     const task::TaskQueueSnapshot snap = controller_->getTaskQueueSnapshot();
     updateButtonStates(snap);
+    // 2026-12-02: selecting the row already under the cursor starts its dwell
+    // immediately (no further motion event is needed).
+    if (selectedRow_ >= 0 && selectedRow_ == lastHitRow_) {
+        armDwell(selectedRow_, dwellPos_);
+    } else if (selectedRow_ < 0) {
+        cancelDwell();
+    }
     event.Skip();
 }
 
@@ -641,8 +700,10 @@ void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
     const bool hitRow = sizesAligned && hit >= 0 &&
                         hit < static_cast<long>(pendingIds_.size());
     if (!hitRow) {
-        // Blank space: hide any open report popup.
+        // Blank space: hide any open report popup and drop the dwell.
         suppressHoverId_.clear();  // the pointer left the dismissed row
+        cancelDwell();
+        lastHitRow_ = -1;
         hideReportPopup();
         event.Skip();
         return;
@@ -655,6 +716,8 @@ void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
     const std::string& rowKey = rowReportKeys_[index];
     if (!hoverable || rowKey.empty()) {
         suppressHoverId_.clear();
+        cancelDwell();
+        lastHitRow_ = -1;
         hideReportPopup();
         event.Skip();
         return;
@@ -666,38 +729,127 @@ void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
     // hover resumes once the pointer reaches another row or leaves the list.
     if (!suppressHoverId_.empty()) {
         if (rowKey == suppressHoverId_) {
+            cancelDwell();
             event.Skip();
             return;
         }
         suppressHoverId_.clear();
     }
 
-    // Step rows show their own report; parent rows compose the parent report
-    // plus one section per step (missing reports become "(no report)").
-    std::string content;
-    if (kind == RowChild) {
-        task::TaskReportInfo info;
-        if (!controller_->findTaskReport(rowKey, info)) {
-            hideReportPopup();
-            event.Skip();
-            return;
-        }
-        content = info.content;
-    } else if (!composePopupContent(rowKey, content)) {
-        // No parent report and no step report: nothing to show.
-        hideReportPopup();
+    // Popup already showing for this row: keep it (content frozen).
+    if (reportPopup_ != nullptr && reportPopup_->IsShown() && popupTaskId_ == rowKey) {
+        lastHitRow_ = hit;
         event.Skip();
         return;
     }
 
-    // Debounce: moving within the same row must not reposition/refresh the
-    // popup; switching rows (or re-showing after an external dismiss) does.
-    if (hit != hoveredRow_ || reportPopup_ == nullptr || !reportPopup_->IsShown()
-        || popupTaskId_ != rowKey) {
-        hoveredRow_ = hit;  // the popup now tracks this row (debounce + refresh)
-        showReportPopup(rowKey, pendingIds_[index], kind, content, pos);
+    // 2026-12-02 dwell gating: moving to another row (or onto a row for the
+    // first time) starts a fresh 2 s dwell; only the SELECTED row may arm it.
+    if (hit != lastHitRow_ || dwellKey_ != rowKey) {
+        cancelDwell();
+        hideReportPopup();
+        lastHitRow_ = hit;
+        if (selectedRow_ == hit) {
+            armDwell(hit, pos);
+        }
+    } else if (!dwellKey_.empty()) {
+        dwellPos_ = pos;   // keep the anchor fresh while dwelling
     }
     event.Skip();
+}
+
+void TaskMonitorPanel::onRowMouseDown(wxMouseEvent& event) {
+    int flags = 0;
+    const long hit = pendingList_->HitTest(event.GetPosition(), flags);
+    if (hit >= 0 && hit < static_cast<long>(pendingIds_.size()) &&
+        rowReportKeys_.size() == pendingIds_.size() &&
+        rowKinds_.size() == pendingIds_.size()) {
+        const std::size_t index = static_cast<std::size_t>(hit);
+        const int kind = rowKinds_[index];
+        const bool hoverable = kind == RowFinished || kind == RowChild || kind == RowCurrent;
+        if (hoverable && !rowReportKeys_[index].empty()) {
+            // Treat the click as the "selected" half of the gate immediately:
+            // the 2 s dwell then runs even if the list's own SELECTED event is
+            // delivered later (or is lost to a concurrent refresh rebuild).
+            selectedRow_ = hit;
+            selectedKey_ = rowReportKeys_[index];
+            lastHitRow_ = hit;
+            armDwell(hit, event.GetPosition());
+        }
+    }
+    event.Skip();   // let wxListCtrl apply the selection as usual
+}
+
+void TaskMonitorPanel::armDwell(long row, const wxPoint& pos) {
+    if (dwellTimer_ == nullptr) return;
+    if (row < 0 || row >= static_cast<long>(pendingIds_.size()) ||
+        rowReportKeys_.size() != pendingIds_.size()) {
+        cancelDwell();
+        return;
+    }
+    const std::string& key = rowReportKeys_[static_cast<std::size_t>(row)];
+    if (key.empty() || key == suppressHoverId_) {
+        cancelDwell();
+        return;
+    }
+    if (key == dwellKey_ && dwellTimer_->IsRunning()) {
+        dwellPos_ = pos;
+        return;
+    }
+    dwellKey_ = key;
+    dwellRow_ = row;
+    dwellPos_ = pos;
+    dwellTimer_->StartOnce(kHoverDwellMs);
+}
+
+void TaskMonitorPanel::cancelDwell() {
+    if (dwellTimer_ != nullptr && dwellTimer_->IsRunning()) dwellTimer_->Stop();
+    dwellKey_.clear();
+    dwellRow_ = -1;
+}
+
+void TaskMonitorPanel::onDwellTimer(wxTimerEvent&) {
+    if (dwellKey_.empty()) return;
+    // The 1 s refresh may have rebuilt the rows: resolve the key again.
+    long row = -1;
+    if (rowReportKeys_.size() == pendingIds_.size()) {
+        for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
+            if (rowReportKeys_[i] == dwellKey_) { row = static_cast<long>(i); break; }
+        }
+    }
+    if (row < 0 || selectedRow_ != row || lastHitRow_ != row ||
+        dwellKey_ == suppressHoverId_) {
+        cancelDwell();
+        return;
+    }
+    const int kind = rowKinds_[static_cast<std::size_t>(row)];
+    const bool hoverable = kind == RowFinished || kind == RowChild || kind == RowCurrent;
+    std::string content;
+    if (!hoverable || !preparePopupContent(dwellKey_, kind, content)) {
+        cancelDwell();
+        return;
+    }
+    wxPoint pos = dwellPos_;
+    wxRect rect;
+    if (pendingList_->GetItemRect(row, rect, wxLIST_RECT_BOUNDS)) {
+        pos = wxPoint(rect.x, rect.y);
+    }
+    hoveredRow_ = row;
+    showReportPopup(dwellKey_, pendingIds_[static_cast<std::size_t>(row)], kind,
+                    content, pos);
+    dwellTimer_->Stop();   // one-shot; dwellKey_ stays so it does not re-arm
+}
+
+bool TaskMonitorPanel::preparePopupContent(const std::string& rowKey, int rowKind,
+                                           std::string& content) const {
+    if (rowKind == RowChild) {
+        task::TaskReportInfo info;
+        if (!controller_->findTaskReport(rowKey, info)) return false;
+        content = info.content;
+        return true;
+    }
+    // Parent row: compose parent report + one section per step.
+    return composePopupContent(rowKey, content);
 }
 
 bool TaskMonitorPanel::composePopupContent(const std::string& rowKey, std::string& content) const {
@@ -782,6 +934,8 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
         return;
     }
     suppressHoverId_.clear();  // pointer truly left the list/popup: hover resumes
+    cancelDwell();
+    lastHitRow_ = -1;
     hideReportPopup();
     event.Skip();
 }

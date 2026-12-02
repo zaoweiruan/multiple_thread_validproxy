@@ -202,6 +202,33 @@ void restoreFrame(HWND hMain) {
     ::Sleep(150);
 }
 
+bool isRowSelected(HWND hList, int row) {
+    const LRESULT state = ::SendMessageW(
+        hList, LVM_GETITEMSTATE, static_cast<WPARAM>(row), LVIS_SELECTED);
+    return (state & LVIS_SELECTED) != 0;
+}
+
+// Click a row to select it (2026-12-02: the popup requires the selected row
+// plus a 2 s dwell). Posted (not SendMessage) so a busy UI thread can never
+// block the test; selection is polled and the click retried.
+void clickRow(HWND hList, int row) {
+    POINT pt{};
+    if (!listRowCenterScreen(hList, row, &pt)) return;
+    ::SetCursorPos(pt.x, pt.y);
+    ::Sleep(60);
+    POINT cl = pt;
+    ::ScreenToClient(hList, &cl);
+    const LPARAM lp = MAKELPARAM(cl.x, cl.y);
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        ::PostMessageW(hList, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+        ::PostMessageW(hList, WM_LBUTTONUP, 0, lp);
+        for (int waited = 0; waited < 20; ++waited) {
+            if (isRowSelected(hList, row)) return;
+            ::Sleep(50);
+        }
+    }
+}
+
 // Hover a row and wait for the report popup with the expected title.
 HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title,
                       DWORD pid) {
@@ -209,6 +236,9 @@ HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title
     // a hover that lands while RowCurrent -> RowFinished is transitioning can
     // be closed by the refresh's kind-change rule (E20) before the poll sees it.
     ::Sleep(1200);
+    // 2026-12-02: the popup requires the row to be SELECTED and hovered for
+    // 2 s, so every positive hover selects the row first.
+    clickRow(hList, row);
     const DWORD start = ::GetTickCount();
     HWND popup = nullptr;
     while (static_cast<int>(::GetTickCount() - start) < kPopupWaitMs) {
@@ -568,6 +598,106 @@ TEST_CASE("Click-away closes the popup and clearing history is hover-safe",
     ::Sleep(300);
     const std::wstring staleTitle = toWide(std::string(u8"任务报告 ") + parentId);
     REQUIRE(findReportPopup(app.pid(), staleTitle) == nullptr);
+
+    deleteReportsForParent(parentId);
+}
+
+TEST_CASE("Report popup needs a selected row and a 2 s dwell", "[autotaskreport]") {
+    // 2026-12-02 behaviour change: hovering alone no longer opens the popup;
+    // the row must be selected AND the pointer must stay on it for 2 s.
+    const std::wstring cfg = prepareSandbox(L"ui-sandbox-autotask",
+                                            R"(["export","dedup"])",
+                                            std::string(), std::string(), true);
+    REQUIRE_FALSE(cfg.empty());
+
+    AppProcess app;
+    REQUIRE(app.start(Paths::exePath(), cfg));
+    REQUIRE(app.waitForMainWindow(15000));
+    HWND hMain = app.mainWindow();
+    REQUIRE(hMain != nullptr);
+    restoreFrame(hMain);
+
+    const UiElement win = UiElement::fromHwnd(hMain);
+    clickBottomOption(win, app.pid(), ids::BottomViewTaskOptionName);
+
+    HWND hList = nullptr;
+    for (int t = 0; t * 200 < 15000 && !hList; ++t) {
+        hList = findChildByClass(hMain, ids::ListViewClassName);
+        if (!hList) ::Sleep(200);
+    }
+    REQUIRE(hList != nullptr);
+
+    std::wstring how;
+    REQUIRE(clickMenu(hMain, ids::MenuTaskCaption, ids::MenuAutoTaskRunItem, &how));
+    const DWORD start = ::GetTickCount();
+    while (static_cast<int>(::GetTickCount() - start) < kRowWaitMs &&
+           terminalAutoTaskRows(hList).empty()) {
+        ::Sleep(250);
+    }
+    const std::vector<int> terminals = terminalAutoTaskRows(hList);
+    REQUIRE_FALSE(terminals.empty());
+    const int row = terminals[0];
+    const std::string parentId = toUtf8(listItemText(hList, row, 0));
+    REQUIRE_FALSE(parentId.empty());
+    const std::wstring title = toWide(std::string(u8"任务报告 ") + parentId);
+
+    POINT pt{};
+    REQUIRE(listRowCenterScreen(hList, row, &pt));
+    const auto hoverOnce = [&pt, hList]() {
+        ::SetCursorPos(pt.x, pt.y);
+        ::Sleep(60);
+        POINT cl = pt;
+        ::ScreenToClient(hList, &cl);
+        ::PostMessageW(hList, WM_MOUSEMOVE, 0, MAKELPARAM(cl.x, cl.y));
+    };
+
+    // (1) Not selected: 3.5 s of hover must NOT open the popup.
+    hoverOnce();
+    const DWORD unselectedStart = ::GetTickCount();
+    bool poppedWithoutSelection = false;
+    while (static_cast<int>(::GetTickCount() - unselectedStart) < 3500) {
+        if (findReportPopup(app.pid(), title) != nullptr) {
+            poppedWithoutSelection = true;
+            break;
+        }
+        hoverOnce();
+        ::Sleep(200);
+    }
+    REQUIRE_FALSE(poppedWithoutSelection);
+
+    // (2) Select the row; before 2 s the popup must still be closed.
+    clickRow(hList, row);
+    REQUIRE(isRowSelected(hList, row));
+    ::Sleep(700);
+    hoverOnce();
+    REQUIRE(findReportPopup(app.pid(), title) == nullptr);
+
+    // (3) Keep hovering: after the 2 s dwell the popup appears.
+    bool shown = false;
+    const DWORD dwellStart = ::GetTickCount();
+    while (static_cast<int>(::GetTickCount() - dwellStart) < 6000) {
+        hoverOnce();
+        if (findReportPopup(app.pid(), title) != nullptr) {
+            shown = true;
+            break;
+        }
+        ::Sleep(200);
+    }
+    std::string windowsDump;
+    const bool selectedNow = isRowSelected(hList, row);
+    const int rowsNow = listRowCount(hList);
+    if (!shown) {
+        const std::vector<HWND> wins = topLevelWindows(app.pid(), false);
+        for (HWND w : wins) {
+            wchar_t t[256] = {0};
+            ::GetWindowTextW(w, t, 256);
+            windowsDump += toUtf8(t);
+            windowsDump += "|";
+        }
+    }
+    INFO("selected=" << selectedNow << " rows=" << rowsNow
+         << " windows=" << windowsDump);
+    REQUIRE(shown);
 
     deleteReportsForParent(parentId);
 }

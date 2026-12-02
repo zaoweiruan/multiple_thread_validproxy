@@ -59,6 +59,17 @@ private:
                          const std::string& contentText,
                          const wxPoint& pos);
     void hideReportPopup();
+    // 2026-12-02: the popup needs BOTH a selected row and a 2 s dwell on it.
+    // The timer is keyed by report key, so the 1 s list rebuild does not reset
+    // it; moving to another row / leaving the list does.
+    void onDwellTimer(wxTimerEvent& event);
+    void armDwell(long row, const wxPoint& pos);
+    void cancelDwell();
+    // Click on a task row: remember it as the selection source and arm the
+    // dwell immediately (wx's own selection event may arrive later).
+    void onRowMouseDown(wxMouseEvent& event);
+    bool preparePopupContent(const std::string& rowKey, int rowKind,
+                             std::string& content) const;
     // Compose the parent popup content (parent block + one section per step).
     // Returns false when neither the parent nor any step has a report.
     bool composePopupContent(const std::string& rowKey, std::string& content) const;
@@ -126,6 +137,23 @@ private:
     // immediately). Cleared as soon as the pointer moves to another row or
     // leaves the list, restoring normal hover behaviour.
     std::string suppressHoverId_;
+
+    // 2026-12-02: selection identity as a report key. Reading the selected row
+    // index during refreshNow races a concurrent click (the rebuild wipes a
+    // selection applied after the capture); the member is updated by the
+    // selection events instead and re-resolved after every rebuild.
+    std::string selectedKey_;
+    // True while refreshNow() rebuilds the list: the DeleteAllItems/SetItemState
+    // churn must not be mistaken for a user selection change (it would cancel
+    // and restart the 2 s dwell every second).
+    bool rebuilding_{false};
+
+    // 2026-12-02 dwell gating (selected row + 2 s hover).
+    wxTimer* dwellTimer_{nullptr};
+    std::string dwellKey_;      // report key whose dwell is running ("" = idle)
+    long dwellRow_{-1};
+    wxPoint dwellPos_{0, 0};    // list client point used to anchor the popup
+    long lastHitRow_{-1};       // last row under the cursor (any hoverable row)
 
     wxDECLARE_EVENT_TABLE();
 };

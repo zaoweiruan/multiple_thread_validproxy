@@ -240,6 +240,17 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     POINT rowPt{};
     REQUIRE(listRowCenterScreen(hList, finishedRow, &rowPt));
     ::SetCursorPos(rowPt.x, rowPt.y);
+    // 2026-12-02: the popup now also requires the row to be selected; click it
+    // once before dwelling. The 2 s dwell timer starts on the next motion.
+    {
+        POINT cl = rowPt;
+        ::ScreenToClient(hList, &cl);
+        const LPARAM lp = MAKELPARAM(cl.x, cl.y);
+        ::PostMessageW(hList, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+        ::PostMessageW(hList, WM_LBUTTONUP, 0, lp);
+        ::Sleep(120);
+    }
+    ::SetCursorPos(rowPt.x, rowPt.y);
     ::Sleep(60);
     POINT cl = rowPt;
     ::ScreenToClient(hList, &cl);
