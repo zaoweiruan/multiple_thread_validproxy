@@ -17,6 +17,8 @@ updated: 2026-12-01
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-02 | reference | docs/reference/2026-12-02-Reference-WxLocalConfigSupport-v1.0.md | **本地 wxWidgets 源码接入** — `WX_CONFIG_DIR`/`WX_CONFIG_LIB_DIR`/`WX_INCLUDE_DIR`/`WX_SETUP_INCLUDE_DIR` + `wx-config-shim`（预置 `wxPLATFORM_LIB_DIR`）；修 wx 头被 vcpkg 全局 include 抢先；wx 3.3.4 可构建但不切换（父行浮层间歇缺分节） |
+| 2026-12-02 | reference | docs/reference/2026-12-02-Reference-ReleaseAssetReplacement-v1.6.3.md | **GitHub v1.6.3 资产替换** — 用 `3bb4065` 的 Release 静态构建 `--clobber` 替换 exe/cli；新 sha256 与远端 digest 一致；记录 tag 与资产来源提交不一致，建议后续 `v1.6.4` |
 | 2026-12-01 | bugfix | docs/bugfix/2026-12-01-Bugfix-MsvcrtGtestExitLink-v1.0.md | **msvcrt-win32 gtest 目标链接失败** — `_Exit` 经 `ucrt_exit_wrappers.o` 引入 UCRT 导入；shim 补 msvcrt 版 `_Exit` + 测试目标 `--allow-multiple-definition`；非 UI 70/70 |
 | 2026-12-01 | bugfix | docs/bugfix/2026-12-01-Bugfix-UiTestsCatch2AbiMismatch-v1.0.md | **UITests 0xC0000374** — 双 reporter 退出时 JUnit FileStream 堆越界；vcpkg Catch2（GCC14.2）与 GCC16.2 混用；改 CMake 优先源码 `add_subdirectory(../Catch2)`；UI 套件恢复（`UI_AUTOTASKREPORT` 2/2、既有 UI 4/4） |
 | 2026-12-01 | impl | docs/plans/2026-12-01-Plan-AutoTaskStepReports-v1.4.md | **自动任务子任务报告实现进度** — T1–T7 完成；T8 已落地 4 例（父行+子行+父/子报告悬停、首步失败 `[PENDING] (no report)`、双运行的较早报告、点击外部关闭+清理记录后悬停）；AC-21/AC-24 待补；**非 UI 70/70（123.07 s）+ `UI_AUTOTASKREPORT` 4/4（28.28 s，连跑稳定）+ 完整 UI 18/18（134.42 s）** |
