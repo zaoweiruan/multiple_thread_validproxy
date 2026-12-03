@@ -17,9 +17,12 @@ updated: 2026-12-02
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.2.md | **第三轮窄口径 delta 评审（两路均完成）** — CONDITIONAL PASS：`isRunning_=true` 漏写、COMMIT rc 未校验、异常路径无回滚、运行中取消报告带已回滚计数、行数 off-by-one、base64 绕过行数前置、`+407` 撞号；全部处置 → v1.3 |
+| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md | **从文件导入代理 v1.3** — 在 v1.2 基础上：`isRunning_=true`；BEGIN/COMMIT rc 校验 + 异常 finalize/ROLLBACK + 入口拒绝遗留事务；取消报告归零；行数 `\n`+末行修正；base64 只做解析后兜底；`failedOnly/failedTotal` 分离；`TaskStats.skippedOtherSub` 追加末尾；命令 ID `+410`；AC 27 条 |
+| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.3.md | **上述实现计划** — P0 取消/committed/forceRelease 变体；P1 TaskType/i18n；P2 可见性/事务/统计；P3 服务（路径/限流/base64 边界）；P4 入队/状态栏/门禁；P5 UI（先选中）与全量门禁 |
 | 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.1.md | **第二轮独立评审（两路均完成）** — 结论 FAIL → v1.2：N1/A2 状态栏"清保护位"反向失败、N2 `updateProfileItems` private 编译阻塞、N3/A3 `cancelRequested_` 与守护测试冲突、A1 COMMIT 后取消仍标 CANCELLED、N8/A4 `Subid` NULL UB、A5 解析前未限流、N6 路径签名矛盾；全部处置 |
-| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.2.md | **从文件导入代理 v1.2** — 在 v1.1 基础上：`ctx.committed` 三态（COMMIT 后取消保持 COMPLETED）、取消检查 16 条 + COMMIT 前、`updateProfileItems` 提 public、NULL 安全、分块读取 + 10 万行/节点前置、去 validProfiles 副本、`fs::path`、UI 零 DB、状态栏接管保护位、`TaskStats.skippedOtherSub`；AC 22 条 |
-| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.2.md | **上述实现计划** — P0 队列取消/committed；P1 TaskType/i18n；P2 写库可见性/统计/回滚；P3 服务（路径/限流）；P4 入口/状态栏/门禁；P5 UI 与全量门禁 |
+| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.2.md | **（已被 v1.3 取代，保留审计）从文件导入代理 v1.2** — 在 v1.1 基础上：`ctx.committed` 三态（COMMIT 后取消保持 COMPLETED）、取消检查 16 条 + COMMIT 前、`updateProfileItems` 提 public、NULL 安全、分块读取 + 10 万行/节点前置、去 validProfiles 副本、`fs::path`、UI 零 DB、状态栏接管保护位、`TaskStats.skippedOtherSub`；AC 22 条 |
+| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.2.md | **（已被 v1.3 取代，保留审计）上述实现计划 v1.2** — P0 队列取消/committed；P1 TaskType/i18n；P2 写库可见性/统计/回滚；P3 服务（路径/限流）；P4 入口/状态栏/门禁；P5 UI 与全量门禁 |
 | 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.0.md | **从文件导入代理 v1.0 独立评审** — 对抗视角子代理完成（可行性子代理两次 `Unauthorized`，改由本会话代码走查）；结论 CONDITIONAL PASS：F1 `TaskContext::cancelFlag` 死通道、F2 全局去重跨订阅、F3 状态栏摘要被覆盖、F4 CRLF 空行计失败、F7 添加订阅无门禁等 10 项 + 本会话 S1–S4；全部处置 → Spec/Plan v1.1 |
 | 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.1.md | **（已被 v1.2 取代，保留审计）从本地文本文件批量导入代理 v1.1** — 新 `TaskType::IMPORT_PROXY_FILE` 入队；目标订阅必须已存在；复用 parser + `updateProfileItems`；R0 修复取消标志死通道；16 MiB + 20 万节点上限；CRLF 归一化；添加订阅 `isBusy` 门禁；21 AC |
 | 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.1.md | **（已被 v1.2 取代，保留审计）上述实现计划 v1.1** — P0 队列取消接线 + 回归；P1 TaskType/i18n；P2 写库统计与回滚；P3 导入服务；P4 入口/状态栏/门禁；P5 UI 与门禁 |
