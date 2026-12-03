@@ -17,9 +17,12 @@ updated: 2026-12-02
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.1.md | **第二轮独立评审（两路均完成）** — 结论 FAIL → v1.2：N1/A2 状态栏"清保护位"反向失败、N2 `updateProfileItems` private 编译阻塞、N3/A3 `cancelRequested_` 与守护测试冲突、A1 COMMIT 后取消仍标 CANCELLED、N8/A4 `Subid` NULL UB、A5 解析前未限流、N6 路径签名矛盾；全部处置 |
+| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.2.md | **从文件导入代理 v1.2** — 在 v1.1 基础上：`ctx.committed` 三态（COMMIT 后取消保持 COMPLETED）、取消检查 16 条 + COMMIT 前、`updateProfileItems` 提 public、NULL 安全、分块读取 + 10 万行/节点前置、去 validProfiles 副本、`fs::path`、UI 零 DB、状态栏接管保护位、`TaskStats.skippedOtherSub`；AC 22 条 |
+| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.2.md | **上述实现计划** — P0 队列取消/committed；P1 TaskType/i18n；P2 写库可见性/统计/回滚；P3 服务（路径/限流）；P4 入口/状态栏/门禁；P5 UI 与全量门禁 |
 | 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.0.md | **从文件导入代理 v1.0 独立评审** — 对抗视角子代理完成（可行性子代理两次 `Unauthorized`，改由本会话代码走查）；结论 CONDITIONAL PASS：F1 `TaskContext::cancelFlag` 死通道、F2 全局去重跨订阅、F3 状态栏摘要被覆盖、F4 CRLF 空行计失败、F7 添加订阅无门禁等 10 项 + 本会话 S1–S4；全部处置 → Spec/Plan v1.1 |
-| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.1.md | **从本地文本文件批量导入代理（TaskQueue 队列任务）v1.1** — 新 `TaskType::IMPORT_PROXY_FILE` 入队；目标订阅必须已存在；复用 parser + `updateProfileItems`（统计/跨订阅计数/写库取消 ROLLBACK）；R0 修复取消标志死通道；16 MiB + 20 万节点上限；CRLF 归一化；状态栏摘要不被覆盖；添加订阅 `isBusy` 门禁；21 AC；取代 v1.0 |
-| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.1.md | **上述实现计划** — P0 队列取消接线 + 回归；P1 TaskType/i18n/MutexPolicy；P2 写库统计与回滚；P3 导入服务；P4 控制器/双入口/状态栏/门禁；P5 UI 用例与全量门禁 |
+| 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.1.md | **（已被 v1.2 取代，保留审计）从本地文本文件批量导入代理 v1.1** — 新 `TaskType::IMPORT_PROXY_FILE` 入队；目标订阅必须已存在；复用 parser + `updateProfileItems`；R0 修复取消标志死通道；16 MiB + 20 万节点上限；CRLF 归一化；添加订阅 `isBusy` 门禁；21 AC |
+| 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.1.md | **（已被 v1.2 取代，保留审计）上述实现计划 v1.1** — P0 队列取消接线 + 回归；P1 TaskType/i18n；P2 写库统计与回滚；P3 导入服务；P4 入口/状态栏/门禁；P5 UI 与门禁 |
 | 2026-12-02 | spec | docs/specs/2026-12-02-Spec-TaskMonitorRefreshDedup-v1.0.md | **任务列表刷新去抖** — 按行可见字段签名跳过每秒全量重建；进度不进签名；重建期间忽略 motion/leave；验证=UI_AUTOTASKREPORT 6 连跑、UI 18/18、非 UI 70/70 |
 | 2026-12-02 | plan | docs/plans/2026-12-02-Plan-TaskMonitorRefreshDedup-v1.0.md | **上述实现计划** — P1 签名/跳过重建、P2 伪事件屏蔽、P3 dwell 用例稳定化、P4 门禁 |
 | 2026-12-02 | rules | docs/DEV-PROCESS.md | **v1.4 新增规则 6：默认发布构建为 Release 全静态** — `cmake --preset release` 产物固定 `bin/validproxy.exe` + `bin/validproxy-cli.exe`（无 zip/无依赖 DLL）；导入表禁项；`package-win7-release.ps1` EXIT 0 才可发布；发布前先提交，版本记录 `Git tag`/`Git commit`/`Runtime ABI`；Debug 仅开发测试 |
