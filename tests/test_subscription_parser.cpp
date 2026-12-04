@@ -8,6 +8,10 @@
 // SubscriptionParser Tests
 // ============================================================
 
+namespace {
+std::string b64s(const std::string& in);   // defined later in this TU
+}
+
 TEST(SubscriptionParserTest, ParseVlessBasic) {
     update::SubscriptionParser parser;
     
@@ -21,6 +25,32 @@ TEST(SubscriptionParserTest, ParseVlessBasic) {
     EXPECT_EQ(profiles[0].port, "443");
     EXPECT_EQ(profiles[0].id, "uuid123");
     EXPECT_EQ(profiles[0].subid, "test-sub");
+}
+
+TEST(SubscriptionParserTest, DoubleSlashMetadataIsSkippedNotCountedAsNodes) {
+    update::SubscriptionParser parser;
+    update::ParseStats stats;
+    const std::string content =
+        "//profile-title: base64:QW5vbnltb3Vz\n"
+        "//support-url: https://t.me/An0nymou3Bot\n"
+        "vless://uuid123@1.1.1.1:443?type=tcp\n";
+    std::vector<db::models::Profileitem> profiles =
+        parser.parse(content, "test-sub", stats);
+    ASSERT_EQ(profiles.size(), 1u);
+    EXPECT_EQ(stats.metadataCommentLines, 2);
+    EXPECT_EQ(stats.unrecognizedLines, 0);
+}
+
+TEST(SubscriptionParserTest, Base64WithDoubleSlashMetadataStillDecodes) {
+    update::SubscriptionParser parser;
+    update::ParseStats stats;
+    const std::string body = "vless://uuid123@1.1.1.1:443?type=tcp\n";
+    const std::string content =
+        "//support-url: https://t.me/An0nymou3Bot\n" + b64s(body);
+    std::vector<db::models::Profileitem> profiles =
+        parser.parse(content, "test-sub", stats);
+    ASSERT_EQ(profiles.size(), 1u);
+    EXPECT_EQ(stats.bodyHadProtocol, false);
 }
 
 TEST(SubscriptionParserTest, ParseVlessWithRemarks) {

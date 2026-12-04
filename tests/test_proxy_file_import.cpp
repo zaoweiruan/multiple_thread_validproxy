@@ -175,6 +175,33 @@ TEST_F(ProxyFileImportServiceTest, ImportsBase64Body) {
     EXPECT_EQ(countProfiles("sub-a"), 2);
 }
 
+TEST_F(ProxyFileImportServiceTest, SkipsDoubleSlashMetadataComments) {
+    const std::string content =
+        "//profile-title: base64:QW5vbnltb3Vz\n"
+        "//subscription-userinfo: upload=0; download=0\n"
+        "//support-url: https://t.me/An0nymou3Bot\n"
+        "\n" + vlessLine(kUuid1, "1.1.1.1", "443", "a") + "\n";
+    service::ProxyFileImportService svc = makeService();
+    const service::ProxyFileImportResult r = svc.importFile(makeFile(content), "sub-a");
+
+    ASSERT_EQ(r.status, service::ProxyFileImportResult::Status::Ok) << r.error;
+    EXPECT_EQ(r.success, 1);
+    EXPECT_EQ(r.failedOnly, 0);
+    EXPECT_EQ(r.total, 1);
+}
+
+TEST_F(ProxyFileImportServiceTest, Base64BodyWithDoubleSlashMetadataDecodes) {
+    const std::string plain = vlessLine(kUuid1, "1.1.1.1", "443", "a") + "\n";
+    const std::string content =
+        "//support-url: https://t.me/An0nymou3Bot\n" + base64Encode(plain);
+    service::ProxyFileImportService svc = makeService();
+    const service::ProxyFileImportResult r = svc.importFile(makeFile(content), "sub-a");
+
+    ASSERT_EQ(r.status, service::ProxyFileImportResult::Status::Ok) << r.error;
+    EXPECT_EQ(r.success, 1);
+    EXPECT_EQ(countProfiles("sub-a"), 1);
+}
+
 TEST_F(ProxyFileImportServiceTest, StripsBomAndNormalisesCrlfBlankLines) {
     std::string content;
     content.push_back(static_cast<char>(0xEF));

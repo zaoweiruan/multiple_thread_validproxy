@@ -168,6 +168,52 @@ bool looksLikePlainVlessUri(const std::string& payload) {
     return portNum >= 1 && portNum <= 65535;
 }
 
+// A subscription body is "plaintext" only when it actually contains one of the
+// share-link schemes this parser understands. Testing for a bare "://" was
+// wrong: metadata headers such as
+//   //support-url: https://t.me/...
+// made a base64 body look like plaintext, so the base64 was never decoded.
+bool hasShareScheme(const std::string& text) {
+    static const char* const kSchemes[] = {
+        "vmess://", "vless://", "ss://", "trojan://", "hysteria2://", "hy2://"
+    };
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] == '#') continue;
+        if (line.size() >= 2 && line[0] == '/' && line[1] == '/' &&
+            line.find(':') != std::string::npos) {
+            continue;   // //profile-title: ... metadata, not a share link
+        }
+        for (const char* scheme : kSchemes) {
+            if (line.find(scheme) != std::string::npos) return true;
+        }
+    }
+    return false;
+}
+
+// A base64 subscription may carry // metadata headers before the payload.
+// Those lines contain ':' (not part of the base64 alphabet), so they can be
+// removed safely; leaving their letters in the input would corrupt decoding.
+std::string stripMetadataForBase64(const std::string& text) {
+    std::istringstream in(text);
+    std::string line;
+    std::string out;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const bool hashComment = !line.empty() && line[0] == '#';
+        const bool slashComment = line.size() >= 2 && line[0] == '/' &&
+                                  line[1] == '/' &&
+                                  line.find(':') != std::string::npos;
+        if (hashComment || slashComment) continue;
+        out += line;
+        out += '\n';
+    }
+    return out;
+}
+
 } // anonymous namespace
 
 std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string& content, const std::string& subid) {
@@ -183,7 +229,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
     // 否则跨订阅共享「第 3 条」额度，只有第一个订阅有明细日志。
     int failureDetailBudget = 3;
 
-    bool hasProtocol = (content.find("://") != std::string::npos);
+    bool hasProtocol = hasShareScheme(content);
     std::string decoded;
 
     stats.bodyHadProtocol = hasProtocol;
@@ -195,11 +241,12 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
         Logger::write("INFO: Attempting base64 decode...", LogLevel::INFO);
         stats.bodyDecodeApplied = true;
         // body 级特征统计：在解码**之前**预扫（decodeBase64 签名不变）
-        stats.bodyUrlCharCount   = countUrlAlphabetChars(content);
-        stats.bodyNonBase64Chars = countDroppedChars(content);
-        decoded = decodeBase64(content);
+        const std::string base64Body = stripMetadataForBase64(content);
+        stats.bodyUrlCharCount   = countUrlAlphabetChars(base64Body);
+        stats.bodyNonBase64Chars = countDroppedChars(base64Body);
+        decoded = decodeBase64(base64Body);
 
-        if (decoded.length() < 10 || decoded.find("://") == std::string::npos) {
+        if (decoded.length() < 10 || !hasShareScheme(decoded)) {
             stats.bodyDecodeFellBack = true;
             Logger::write("WARN: Base64 decode produced invalid content, using original [subid=" + subid +
                               "] hadProtocol=" + (hasProtocol ? "1" : "0") +
@@ -233,7 +280,8 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
         // 判据：行首第一个字符是 '#'。没有任何分享链接 scheme 以 '#' 开头，
         // 所以这个判据不会误伤合法节点；共享链接的 '#' 是 fragment（位于行尾），
         // 也不受影响。
-        if (line[0] == '#') {
+        if (line[0] == '#' ||
+            (line.size() >= 2 && line[0] == '/' && line[1] == '/')) {
             ++stats.metadataCommentLines;
             continue;
         }
