@@ -528,23 +528,23 @@ if (controller_->isBusy()) {
 |------|------|------|
 | Debug 构建 | `cmake --preset debug` + `cmake --build --preset debug --parallel 6` | EXIT 0 |
 | 定向单测 | `ctest -R "TaskQueueTest|MutexPolicyTest|TaskTypeLabelTest|TaskStatsTest|TaskReportServiceTest|TaskCancelResetGuard|ProxyFileImportServiceTest"` | 7/7 passed |
-| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（123.74 s，最终 `30c1040`） |
+| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（122.01 s，最终 `1f9c16f`） |
 | UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（`UI_FLOATINGWIDGET` 既有 Disabled） |
-| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（239.14 s，最终 `30c1040`） |
+| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（367.28 s，最终 `1f9c16f`） |
 | Release 构建 | `cmake --preset release` + `cmake --build --preset release --parallel 6` | EXIT 0 |
 | Release 打包校验 | `scripts/package-win7-release.ps1` | EXIT 0；两个全静态 EXE，无 MinGW/wx 运行时 DLL，无需 zip |
-| Release 冒烟 | 服务/解析/菜单 + 悬停/自动任务报告 | 3/3（15.54 s）+ 2/2（73.80 s），最终 `30c1040` 构建 |
+| Release 冒烟 | 服务/解析/菜单 + 悬停/自动任务报告 | 3/3（15.54 s）+ 2/2（73.80 s），最终 `1f9c16f` 构建 |
 
 Release 产物（`bin/`，未发布）：
 
 | 文件 | 大小 | sha256 |
 |------|------|--------|
-| `validproxy.exe` | 31,510,161 B | `F5EBDD7FF5ACA4F4898C0CE4DDD55BA9A92750E003C8E7F25C8FCFBE129A6A65` |
-| `validproxy-cli.exe` | 10,023,106 B | `AC329AE0D8492E5BCE7D1B52A4D58AF6B8020541454E36EC39B71DAE8D14E0D6` |
+| `validproxy.exe` | 31,510,697 B | `FC50A0F0B2EA93B0CC2FC260034E4A3B35195A4BF7F633E9FF34B8619314D885` |
+| `validproxy-cli.exe` | 10,023,130 B | `7189883169B8017784054513505874494D1B406A92F4BDF255EF4FECC8D2F4F4` |
 
-版本自报：`v1.6.3-17-g30c1040-dirty`，`Git commit: 30c1040`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
+版本自报：`v1.6.3-19-g1f9c16f-dirty`，`Git commit: 1f9c16f`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
 
-> 说明：上表为 2026-12-04 最终 Release；此前 `581d58e`（功能）、`86d6df4`（`//` 元数据/base64 解析修复）构建已被 `30c1040`（任务报告浮层任务页门禁）取代。
+> 说明：上表为 2026-12-04 最终 Release；此前 `581d58e`（功能）、`86d6df4`（`//` 元数据/base64 解析修复）构建已被 `1f9c16f`（任务报告显示订阅名称）取代（`30c1040` 为浮层任务页门禁）。
 
 ### 9.3 未验证项
 
