@@ -17,6 +17,7 @@ updated: 2026-12-04
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-04 | impl | docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md | **任务报告浮层门禁已修复** — 任务页 + 记录选中 + 窗口 2 s；`setActive(false)` 立即取消/关闭，`reportPopupAllowed()=active_&&IsShown()`，dwell 归属选中行、窗口内移动不重置；切页/选中变化/离开窗口即取消。验证=`UI_TASKREPORTHOVER` 5 连跑、`UI_AUTOTASKREPORT` 2 连跑、UI 18/18、`build-and-test.bat` EXIT 0（239.14 s）；Release 重新构建/打包（不发布） |
 | 2026-12-04 | impl | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md | **从文件导入代理已实现（P0–P5）** — 功能 `581d58e`，`//` 元数据/base64 解析修复 `86d6df4`；Debug 构建 0、定向 7/7、非 UI 71/71（109.53 s）、UI 18/18、`build-and-test.bat` EXIT 0（221.09 s）；最终 Release `validproxy.exe` 31,508,141 B / `validproxy-cli.exe` 10,023,106 B，`package-win7-release.ps1` EXIT 0，Release 冒烟 3/3；未发布；文件对话框实际点击路径未自动化（见 Spec §9.3） |
 | 2026-12-04 | bugfix | docs/bugfix/2026-12-04-Bugfix-SubscriptionParser-MetadataComments-v1.0.md | **订阅解析：`//` 元数据注释** — `//support-url: https://...` 使 base64 正文被误判明文；`//profile-*` 被计为 5 条失败。改为行感知 `hasShareScheme` + 解码前剥离 `//...:` 注释。实测两个用户文件：best59 49 新增/10 重复；proxy_configs 631 新增/78 重复/1 无效；`SubscriptionParserTest` 22/22、`ProxyFileImportServiceTest` 22/22 | 📝 fixed |
 | 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.2.md | **第三轮窄口径 delta 评审（两路均完成）** — CONDITIONAL PASS：`isRunning_=true` 漏写、COMMIT rc 未校验、异常路径无回滚、运行中取消报告带已回滚计数、行数 off-by-one、base64 绕过行数前置、`+407` 撞号；全部处置 → v1.3 |

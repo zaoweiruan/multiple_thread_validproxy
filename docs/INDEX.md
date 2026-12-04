@@ -27,8 +27,8 @@ status: maintained
 | [设计规范](#5-设计规范) | 13 | `docs/design/` |
 | [需求与脑暴](#6-需求与脑暴) | 4 | `docs/superpowers/brainstorm/` |
 | [技术方案](#7-技术方案) | 6 | `docs/superpowers/specs/` |
-| [规范化设计](#75-规范化设计) | 121 | `docs/specs/` |
-| [实施计划](#8-实施计划) | 120 | `docs/plans/` |
+| [规范化设计](#75-规范化设计) | 122 | `docs/specs/` |
+| [实施计划](#8-实施计划) | 121 | `docs/plans/` |
 | [分析报告](#9-分析报告) | 31 | `docs/reports/` |
 | [Bug 修复记录](#91-bug-修复记录) | 170 | `docs/bugfix/` |
 | [测试报告](#10-测试报告) | 1 | `docs/test/` |
@@ -247,6 +247,8 @@ esolveChainPort 链式取用第一个非零值，erdict=NotChecked；D2 判定�
 | 82 | [`docs/specs/2026-12-02-Spec-TaskMonitorRefreshDedup-v1.0.md`](./specs/2026-12-02-Spec-TaskMonitorRefreshDedup-v1.0.md) | **任务列表刷新去抖 v1.0** — 原实现每秒 `DeleteAllItems` 全量重建，滚到底部看报告时滚动/悬停被重置、2 s dwell 难达成；改为按快照签名（current/children/pending/history/historyChildren 的 id/status/reportKey/targetId/priority/createdAt/parentTaskId + 顺序）判断，**签名不变则跳过重建**（保留滚动/选中/悬停/浮层，仅更新顶部标签与按钮）；进度计数器不进入签名（不进列）；重建期间忽略 motion/leave 伪事件，避免取消 dwell；验证=`UI_AUTOTASKREPORT` 连跑 6 次、完整 UI 18/18、非 UI 70/70 | 📝 implemented | — |
 | 83 | [`docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md`](./specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md) | **从本地文本文件批量导入代理（TaskQueue 队列任务）v1.3** — 现状：GUI 只能导入订阅 URL、CLI `-IS` 导入订阅配置，`SubscriptionParser` 已支持逐行分享链接但只被订阅更新调用；方案：新增 `TaskType::IMPORT_PROXY_FILE` 入队（单 worker 串行、UI 线程零 DB），目标订阅必须已存在，复用 parser + `updateProfileItems`，新增 `ProxyFileImportService`；三轮评审修订：R0 取消死通道 + `ctx.committed` 三态、`isRunning_=true`、COMMIT/异常路径 ROLLBACK、运行中取消报告归零、跨订阅重复单列、CRLF/行数口径、分块读取 + 10 万行/节点、状态栏摘要接管保护位、`fs::path`、UI 零 DB、`failedOnly/failedTotal`、`TaskStats.skippedOtherSub`、命令 ID `+410`、添加订阅门禁；AC 27 条；评审 v1.0/v1.1/v1.2；验证=Debug 构建 0、非 UI 71/71、UI 18/18、build-and-test EXIT 0、Release 打包 EXIT 0 + Release 冒烟 5/5（实现 commit `581d58e`） | 📝 implemented | 2026-12-04 |
 
+| 84 | [`docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md`](./specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md) | **任务报告浮层门禁：任务页 + 记录选中 + 窗口停留 2 秒 v1.0** — 原实现只校验选中+dwell，切到「任务进度/日志」后仍可能弹；改为 `setActive(false)` 立即取消计时/关闭旧浮层，`reportPopupAllowed()=active_ && IsShown()`（不用 `IsShownOnScreen`），dwell 归属选中行且窗口内移动不重置，切页/选中变化/离开窗口任一变化即取消；新增切页/选中变化 UI 断言；验证=`UI_TASKREPORTHOVER` 连跑 5 次、`UI_AUTOTASKREPORT` 2 次、完整 UI 18/18、`build-and-test` EXIT 0 | 📝 implemented | 2026-12-04 |
+
 ---
 
 ## 8. 实施计划 (docs/plans/)
@@ -267,6 +269,7 @@ esolveChainPort 链式取用第一个非零值，erdict=NotChecked；D2 判定�
 ### 8.2 待执行/草稿计划 (docs/plans/ all ongoing + draft)
 | 日期 | 类型 | 文件 | 说明 | 状态 |
 |------|------|------|------|------|
+| 2026-12-04 | plan | [`2026-12-04-Plan-TaskReportHoverTabGate-v1.0.md`](./plans/2026-12-04-Plan-TaskReportHoverTabGate-v1.0.md) | **任务报告浮层门禁实现计划** — P1 任务页 `active_` 门禁/`setActive` 取消；P2 窗口级 2 s（面板 motion、离开判面板矩形）；P3 UI 切页/选中变化断言；P4 全量门禁 + Release | 📝 implemented |
 | 2026-12-02 | plan | [`2026-12-02-Plan-ImportProxiesFromFileTask-v1.3.md`](./plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.3.md) | **从文件导入代理队列化实现计划**（取代 v1.0–v1.2）— P0 取消接线 + `ctx.committed` + forceRelease 变体；P1 TaskType/i18n/MutexPolicy；P2 `updateProfileItems` 提 public + BEGIN/COMMIT/异常回滚 + 统计/NULL；P3 服务（`fs::path`、分块读取、行数口径、base64 边界）；P4 入队 + `isRunning_` + 双入口 + 状态栏 + 门禁；P5 UI 用例（先选中）与全量门禁 | 🟡 draft |
 | 2026-12-02 | plan | [`2026-12-02-Plan-TaskMonitorRefreshDedup-v1.0.md`](./plans/2026-12-02-Plan-TaskMonitorRefreshDedup-v1.0.md) | **任务列表刷新去抖实现计划** — P1 行可见字段签名 + 未变化跳过重建（仅刷新顶部标签/按钮）；P2 重建期间忽略 motion/leave；P3 dwell 用例恢复窗口/选中；P4 UI 18/18 + 非 UI 70/70 门禁 | 🟡 draft |
 | 2026-12-02 | plan | [`2026-12-02-Plan-TaskReportHoverDwell-v1.0.md`](./plans/2026-12-02-Plan-TaskReportHoverDwell-v1.0.md) | **任务报告浮层：选中 + 悬停 2 秒 实现计划** — P1 面板状态（dwell 计时/选中键/rebuilding）；P2 触发逻辑（点击即计时、换行重置、刷新不重置、到点二次校验、组合内容复用）；P3 测试（clickRow 轮询选中、hover 先选中再等 2 s、新增未选中/不足 2 s/满 2 s 三断言、`UI_TASKREPORTHOVER` 同步改点击）；P4 门禁与登记；风险=重建竞争/计时重启/跨进程点击 | 🟡 draft |

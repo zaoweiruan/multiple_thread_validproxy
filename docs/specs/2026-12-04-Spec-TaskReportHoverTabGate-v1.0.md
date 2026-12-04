@@ -1,0 +1,104 @@
+# Spec 2026-12-04 任务报告浮层门禁：任务页 + 记录选中 + 窗口停留 2 秒 v1.0
+
+- **文档编号**: `2026-12-04-Spec-TaskReportHoverTabGate`
+- **类型**: spec
+- **模块**: `TaskMonitorPanel` / `MainFrame`（底部任务页）
+- **日期**: 2026-12-04
+- **状态**: 📝 implemented（验证见 §5）
+- **关联**:
+  - `docs/specs/2026-12-02-Spec-TaskReportHoverDwell-v1.0.md`（选中 + 2 s 悬停）
+  - `docs/specs/2026-11-24-Spec-TaskReportHover-v1.0.md`（报告浮层原始设计）
+
+## 1. 问题
+
+原实现只校验“行选中 + 2 s dwell”，没有校验底部监控页是否为「任务」。观察到：
+
+- 切到「任务进度」/「日志」后，`TaskMonitorPanel` 被 `Show(false)`，但 `setActive()` 只保存 `active_`，dwell 计时器和浮层完全不看它；
+- 计时到点仍会创建顶层 `wxPopupTransientWindow`，页面隐藏时也可能弹出；
+- 已打开的浮层在切页后不会自动关闭；
+- 选中行变化时旧浮层可能残留到 1 s 刷新。
+
+业主口径（2026-12-04）：**「任务」页选定 + 任务列表记录选定 + 在窗口停留 2 秒**，三条件同时满足才弹；任何一项变化或不满足都不能弹。
+
+## 2. 需求
+
+### R1 任务页门禁
+
+- `MainFrame::switchBottomView(index)` 调用 `TaskMonitorPanel::setActive(index == 0)`。
+- `active_ == false` 时：
+  - 立即 `cancelDwell()`；
+  - 立即 `hideReportPopup()`；
+  - 后续 motion/leave/click 不得重新 arm；
+  - 已排队的 dwell 到时也不得创建浮层。
+- `reportPopupAllowed()` 的唯一判据：`active_ && IsShown()`。
+  - 不使用 `IsShownOnScreen()`：该 API 在锁定/RDP/无输入桌面下对“可见窗口”也返回 false，会让测试中的合成 motion 自我取消（实测）。
+
+### R2 记录选中门禁
+
+- `selectedRow_` 必须有效（`0 <= selectedRow_ < pendingIds_.size()`），且 `selectedKey_` 非空、`rowKinds_`/`rowReportKeys_` 与 `pendingIds_` 对齐。
+- 任何选中变化（`wxEVT_LIST_ITEM_SELECTED` / `DESELECTED`）：
+  - 立即 `cancelDwell()` + `hideReportPopup()`；
+  - 新选中行若在指针下，重新开始完整 2 s（不继承旧计时）。
+- 行类型必须是 `RowFinished` / `RowChild` / `RowCurrent` 之一，且该行有报告。
+
+### R3 窗口停留 2 秒
+
+- dwell 归属**当前选中行**，不要求指针停在该行上；指针在 `TaskMonitorPanel` 窗口内（列表、按钮、空白）持续 2 s 即可。
+- 2 s 为连续停留：
+  - 指针离开任务面板（`onListLeave` 判定不在面板/浮层矩形内）→ `cancelDwell()` + `hideReportPopup()`；
+  - 切页、选中变化、行被重建且选中键消失 → 取消；
+  - 1 s 列表刷新若签名不变（既有去重）不得重置计时；重建后按 `selectedKey_` 恢复行索引。
+- 到时再次校验：`active_ && IsShown()`、`dwellKey_ == selectedKey_`、选中行有效且可悬停、报告可取；任一失败 → 不弹。
+- 浮层锚点仍取选中行的行矩形。
+
+### R4 失效关闭
+
+- 浮层已显示时：
+  - 切页 → `setActive(false)` 立即关闭；
+  - 选中变化 → 立即关闭；
+  - 指针离开窗口/浮层 → 关闭；
+  - 点击浮层外 → 既有 `suppressHoverId_` 关闭并抑制同一行立即重开。
+- 回到「任务」页不会立即弹出；必须重新满足 2 s。
+
+## 3. 边界
+
+| # | 场景 | 期望 |
+|---|------|------|
+| E1 | 未选中行，悬停 3.5 s | 不弹 |
+| E2 | 选中后 <2 s | 不弹 |
+| E3 | 选中 + 窗口内 2 s | 弹出 |
+| E4 | 计时中切到「任务进度」/「日志」 | 不弹；浮层（若已开）关闭 |
+| E5 | 切回「任务」后立即查看 | 不弹；需重新 2 s |
+| E6 | 浮层打开时切换选中行 | 旧浮层立即关闭 |
+| E7 | 指针从列表移到面板空白/按钮 | 仍视为窗口内，计时继续 |
+| E8 | 指针离开任务面板 | 取消计时/关闭 |
+| E9 | 1 s 刷新但行签名不变 | 不重置计时 |
+| E10 | 选中行离开历史列表 | 取消计时/关闭 |
+| E11 | 无报告/占位行/待执行行 | 不弹 |
+
+## 4. 实现
+
+- `TaskMonitorPanel::setActive(bool)`：从内联 setter 改为实现；失活时取消 dwell、清 `lastHitRow_`、隐藏浮层。
+- 新增 `reportPopupAllowed()`：`active_ && IsShown()`。
+- `onListMotion`/`onPanelMotion`：不再要求悬停命中该行；按 `selectedRow_`/`selectedKey_` arm dwell；面板 motion 覆盖窗口空白区。
+- `onDwellTimer`：到时重新解析 `selectedKey_`，要求 `dwellKey_ == selectedKey_`、选中行有效、类型可悬停、报告存在；不满足则取消。
+- `onListLeave`：按**任务面板矩形**（而非仅列表矩形）判断是否仍在窗口内；仍在则保留计时/浮层。
+- 选中事件：任何选中变化先取消计时并关闭旧浮层，再按新选中行重新开始。
+- `showReportPopup`：创建前再次校验 `reportPopupAllowed()`。
+
+## 5. 验证
+
+| 项目 | 结果 |
+|------|------|
+| `UI_TASKREPORTHOVER` | 连续 5 次通过（含切页/选中变化窗口） |
+| `UI_AUTOTASKREPORT`（dwell 用例） | 连续 2 次通过；新增切页断言 |
+| 完整 UI | **18/18 passed** |
+| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（239.14 s） |
+| 非 UI | 不受影响；见交付记录 |
+| Release | 重新构建/打包（见交付记录） |
+
+新增/修改的 UI 断言：
+
+- 弹出后切到「日志」→ 1.2 s 内浮层消失；隐藏 2.5 s 内不重弹；
+- 切回「任务」→ 700 ms 内不弹；重新满 2 s 后弹出；
+- 浮层打开时点击另一行 → 浮层立即消失。

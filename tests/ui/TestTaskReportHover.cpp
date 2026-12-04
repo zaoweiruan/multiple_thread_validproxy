@@ -38,6 +38,12 @@ namespace {
 constexpr int kRowWaitMs = 30000;    // dedup run + 1s refresh cadence
 constexpr int kPopupWaitMs = 8000;   // report popup appearance
 
+bool isRowSelected(HWND hList, int row) {
+    const LRESULT state = ::SendMessageW(
+        hList, LVM_GETITEMSTATE, static_cast<WPARAM>(row), LVIS_SELECTED);
+    return (state & LVIS_SELECTED) != 0;
+}
+
 bool isTerminalStatus(const std::wstring& s) {
     return s == ids::TaskStatusCompleted || s == ids::TaskStatusFailed ||
            s == ids::TaskStatusCancelled;
@@ -232,7 +238,10 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     }
     REQUIRE(::IsIconic(hMain) == FALSE);
     REQUIRE(::IsWindowVisible(hMain) != FALSE);
-    ::Sleep(150);  // let the restore + AUI relayout settle
+    // Re-assert the 任务 page after the restore: a page switch while hidden
+    // deactivates the panel and must gate the popup until 任务 is active again.
+    clickBottomOption(win, fx.pid(), ids::BottomViewTaskOptionName);
+    ::Sleep(200);  // let the restore + AUI relayout settle
 
     // ── Simulate hover: SetCursorPos onto the row's screen centre (wxMSW
     //    validates WM_MOUSEMOVE against WindowFromPoint) then post a
@@ -242,14 +251,15 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     ::SetCursorPos(rowPt.x, rowPt.y);
     // 2026-12-02: the popup now also requires the row to be selected; click it
     // once before dwelling. The 2 s dwell timer starts on the next motion.
-    {
+    for (int i = 0; i < 20 && !isRowSelected(hList, finishedRow); ++i) {
         POINT cl = rowPt;
         ::ScreenToClient(hList, &cl);
         const LPARAM lp = MAKELPARAM(cl.x, cl.y);
         ::PostMessageW(hList, WM_LBUTTONDOWN, MK_LBUTTON, lp);
         ::PostMessageW(hList, WM_LBUTTONUP, 0, lp);
-        ::Sleep(120);
+        ::Sleep(100);
     }
+    REQUIRE(isRowSelected(hList, finishedRow));
     ::SetCursorPos(rowPt.x, rowPt.y);
     ::Sleep(60);
     POINT cl = rowPt;
@@ -285,6 +295,14 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
         // not enough to survive that race.
         POINT rp{};
         if (pickListRowPoint(hList, finishedRow, &rp)) {
+            if (!isRowSelected(hList, finishedRow)) {
+                POINT rc = rp;
+                ::ScreenToClient(hList, &rc);
+                const LPARAM lp = MAKELPARAM(rc.x, rc.y);
+                ::PostMessageW(hList, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+                ::PostMessageW(hList, WM_LBUTTONUP, 0, lp);
+                ::Sleep(100);
+            }
             ::SetCursorPos(rp.x, rp.y);
             ::Sleep(40);
             POINT rc = rp;

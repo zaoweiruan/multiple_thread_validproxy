@@ -30,7 +30,9 @@ public:
     TaskMonitorPanel(wxWindow* parent, AppController* controller);
 
     // Called by MainFrame on page switches; true right before refreshNow().
-    void setActive(bool active) { active_ = active; }
+    // Deactivation must cancel the dwell and close any open report popup:
+    // the popup only exists while the 任务 page is the selected bottom view.
+    void setActive(bool active);
     bool isActive() const { return active_; }
 
     // Re-read the controller snapshot and update every control. UI thread only.
@@ -46,7 +48,14 @@ private:
     // list AND the popup hides it (the transient window has no mouse-leave
     // dismissal of its own for wxPU_CONTAINS_CONTROLS).
     void onListMotion(wxMouseEvent& event);
+    // 2026-12-04: the dwell is window-scoped, not row-scoped. Motion over the
+    // panel (outside the list) keeps/arms the 2 s timer for the selected row.
+    void onPanelMotion(wxMouseEvent& event);
     void onListLeave(wxMouseEvent& event);
+    // Popup gate: 任务 page active + panel shown + top-level not minimized or
+    // hidden to tray. IsShownOnScreen() is too strict on headless/locked
+    // desktops (it also reports false for a visible window there).
+    bool reportPopupAllowed() const;
     // task-report-hover Task 6 (bugfix): explicit click-away dismissal for the
     // report popup. The transient popup suppresses wx's native deactivation
     // dismissal (WM_ACTIVATE -> DismissOnDeactivate) per design, so closing is

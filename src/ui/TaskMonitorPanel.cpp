@@ -190,6 +190,7 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     // the popup is bound to the same leave handler (hideReportPopup).
     pendingList_->Bind(wxEVT_MOTION, &TaskMonitorPanel::onListMotion, this);
     pendingList_->Bind(wxEVT_LEAVE_WINDOW, &TaskMonitorPanel::onListLeave, this);
+    Bind(wxEVT_MOTION, &TaskMonitorPanel::onPanelMotion, this);
     // 2026-12-02: clicking a row is the "select" half of the popup gate; arm
     // the dwell here so it never depends on the selection event's timing.
     pendingList_->Bind(wxEVT_LEFT_DOWN, &TaskMonitorPanel::onRowMouseDown, this);
@@ -219,6 +220,26 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     Bind(wxEVT_TIMER, &TaskMonitorPanel::onDwellTimer, this, kDwellTimerId);
 
     updateButtonStates(task::TaskQueueSnapshot());   // start fully disabled
+}
+
+bool TaskMonitorPanel::reportPopupAllowed() const {
+    // Requirement (2026-12-04): the popup exists only while the 任务 page is
+    // the selected bottom view. active_ is set by MainFrame::switchBottomView
+    // and IsShown() covers the page itself; do NOT use IsShownOnScreen() here —
+    // it is false on locked/headless desktops even for a visible window and
+    // made the dwell cancel itself between synthetic motions in UI tests.
+    return active_ && IsShown();
+}
+
+void TaskMonitorPanel::setActive(bool active) {
+    if (active_ == active) return;
+    active_ = active;
+    if (!active_) {
+        // Any page switch away from 任务 invalidates every popup condition.
+        cancelDwell();
+        lastHitRow_ = -1;
+        hideReportPopup();
+    }
 }
 
 void TaskMonitorPanel::refreshNow() {
@@ -653,12 +674,15 @@ void TaskMonitorPanel::onItemSelected(wxListEvent& event) {
         event.Skip();
         return;
     }
+    // Any selection change invalidates the previous row's dwell/popup. The
+    // SELECTED event that follows may arm a fresh 2 s dwell for the new row.
+    cancelDwell();
+    hideReportPopup();
     // Deselection (a new click on another row, or an explicit deselect) clears
     // the identity first; the SELECTED event that follows sets the new key.
     if (event.GetEventType() == wxEVT_LIST_ITEM_DESELECTED) {
         selectedRow_ = -1;
         selectedKey_.clear();
-        cancelDwell();
         updateButtonStates(controller_->getTaskQueueSnapshot());
         event.Skip();
         return;
@@ -737,73 +761,88 @@ void TaskMonitorPanel::onListMotion(wxMouseEvent& event) {
         event.Skip();
         return;
     }
-    const wxPoint pos = event.GetPosition();
-    int hitFlags = 0;
-    const long hit = pendingList_->HitTest(pos, hitFlags);
+    if (!active_) {
+        cancelDwell();
+        hideReportPopup();
+        event.Skip();
+        return;
+    }
+    // 2026-12-04: the dwell belongs to the SELECTED row, not to the hovered
+    // row. The pointer only has to stay inside the task window for 2 s; moving
+    // across the list (or onto blank space inside the panel) keeps it alive.
     const bool sizesAligned = rowReportKeys_.size() == pendingIds_.size() &&
                               rowKinds_.size() == pendingIds_.size();
-    const bool hitRow = sizesAligned && hit >= 0 &&
-                        hit < static_cast<long>(pendingIds_.size());
-    if (!hitRow) {
-        // Blank space: hide any open report popup and drop the dwell.
-        suppressHoverId_.clear();  // the pointer left the dismissed row
+    if (!sizesAligned || selectedRow_ < 0 ||
+        selectedRow_ >= static_cast<long>(pendingIds_.size()) ||
+        selectedKey_.empty()) {
         cancelDwell();
         lastHitRow_ = -1;
         hideReportPopup();
         event.Skip();
         return;
     }
-    const std::size_t index = static_cast<std::size_t>(hit);
-    const int kind = rowKinds_[index];
-    // Hoverable rows: finished tasks, finished/running AUTO_TASK parents
-    // (their popup composes all step sections) and step rows.
+    if (!suppressHoverId_.empty() && selectedKey_ == suppressHoverId_) {
+        cancelDwell();
+        event.Skip();
+        return;
+    }
+    suppressHoverId_.clear();
+    const int kind = rowKinds_[static_cast<std::size_t>(selectedRow_)];
     const bool hoverable = kind == RowFinished || kind == RowChild || kind == RowCurrent;
-    const std::string& rowKey = rowReportKeys_[index];
-    if (!hoverable || rowKey.empty()) {
-        suppressHoverId_.clear();
+    if (!hoverable) {
         cancelDwell();
-        lastHitRow_ = -1;
         hideReportPopup();
         event.Skip();
         return;
     }
-    // A click-away dismissal is sticky for the row it dismissed: hiding the
-    // popup makes Windows synthesise a WM_MOUSEMOVE over the row, and without
-    // this guard the popup would re-open a few milliseconds after the user
-    // closed it (observed as the report popup refusing to close). Normal
-    // hover resumes once the pointer reaches another row or leaves the list.
-    if (!suppressHoverId_.empty()) {
-        if (rowKey == suppressHoverId_) {
-            cancelDwell();
-            event.Skip();
-            return;
-        }
-        suppressHoverId_.clear();
-    }
+    int hitFlags = 0;
+    const long hit = pendingList_->HitTest(event.GetPosition(), hitFlags);
+    lastHitRow_ = hit >= 0 && hit < static_cast<long>(pendingIds_.size())
+                      ? hit
+                      : selectedRow_;
+    armDwell(selectedRow_, event.GetPosition());
+    event.Skip();
+}
 
-    // Popup already showing for this row: keep it (content frozen).
-    if (reportPopup_ != nullptr && reportPopup_->IsShown() && popupTaskId_ == rowKey) {
-        lastHitRow_ = hit;
+void TaskMonitorPanel::onPanelMotion(wxMouseEvent& event) {
+    if (rebuilding_ || !active_) {
         event.Skip();
         return;
     }
-
-    // 2026-12-02 dwell gating: moving to another row (or onto a row for the
-    // first time) starts a fresh 2 s dwell; only the SELECTED row may arm it.
-    if (hit != lastHitRow_ || dwellKey_ != rowKey) {
+    const bool sizesAligned = rowReportKeys_.size() == pendingIds_.size() &&
+                              rowKinds_.size() == pendingIds_.size();
+    if (!sizesAligned || selectedRow_ < 0 ||
+        selectedRow_ >= static_cast<long>(pendingIds_.size()) ||
+        selectedKey_.empty()) {
         cancelDwell();
         hideReportPopup();
-        lastHitRow_ = hit;
-        if (selectedRow_ == hit) {
-            armDwell(hit, pos);
-        }
-    } else if (!dwellKey_.empty()) {
-        dwellPos_ = pos;   // keep the anchor fresh while dwelling
+        event.Skip();
+        return;
     }
+    if (!suppressHoverId_.empty() && selectedKey_ == suppressHoverId_) {
+        cancelDwell();
+        event.Skip();
+        return;
+    }
+    suppressHoverId_.clear();
+    const int kind = rowKinds_[static_cast<std::size_t>(selectedRow_)];
+    const bool hoverable = kind == RowFinished || kind == RowChild || kind == RowCurrent;
+    if (!hoverable) {
+        cancelDwell();
+        hideReportPopup();
+        event.Skip();
+        return;
+    }
+    lastHitRow_ = selectedRow_;
+    armDwell(selectedRow_, event.GetPosition());
     event.Skip();
 }
 
 void TaskMonitorPanel::onRowMouseDown(wxMouseEvent& event) {
+    if (!active_) {
+        event.Skip();
+        return;
+    }
     int flags = 0;
     const long hit = pendingList_->HitTest(event.GetPosition(), flags);
     if (hit >= 0 && hit < static_cast<long>(pendingIds_.size()) &&
@@ -826,6 +865,10 @@ void TaskMonitorPanel::onRowMouseDown(wxMouseEvent& event) {
 }
 
 void TaskMonitorPanel::armDwell(long row, const wxPoint& pos) {
+    if (!active_) {
+        cancelDwell();
+        return;
+    }
     if (dwellTimer_ == nullptr) return;
     if (row < 0 || row >= static_cast<long>(pendingIds_.size()) ||
         rowReportKeys_.size() != pendingIds_.size()) {
@@ -854,16 +897,23 @@ void TaskMonitorPanel::cancelDwell() {
 }
 
 void TaskMonitorPanel::onDwellTimer(wxTimerEvent&) {
-    if (dwellKey_.empty()) return;
-    // The 1 s refresh may have rebuilt the rows: resolve the key again.
+    if (!reportPopupAllowed()) {
+        cancelDwell();
+        hideReportPopup();
+        return;
+    }
+    if (dwellKey_.empty() || selectedKey_.empty() || dwellKey_ != selectedKey_) {
+        cancelDwell();
+        return;
+    }
+    // The 1 s refresh may have rebuilt the rows: resolve the selected key again.
     long row = -1;
     if (rowReportKeys_.size() == pendingIds_.size()) {
         for (std::size_t i = 0; i < rowReportKeys_.size(); ++i) {
             if (rowReportKeys_[i] == dwellKey_) { row = static_cast<long>(i); break; }
         }
     }
-    if (row < 0 || selectedRow_ != row || lastHitRow_ != row ||
-        dwellKey_ == suppressHoverId_) {
+    if (row < 0 || selectedRow_ != row || dwellKey_ == suppressHoverId_) {
         cancelDwell();
         return;
     }
@@ -952,6 +1002,12 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
         event.Skip();
         return;
     }
+    if (!active_) {
+        cancelDwell();
+        hideReportPopup();
+        event.Skip();
+        return;
+    }
     // The list fires a spurious wxEVT_LEAVE_WINDOW as a side effect of the
     // popup being shown (the topmost popup re-evaluates the window under the
     // cursor, so IsMouseInWindow()/WindowFromPoint no longer reports the list
@@ -969,27 +1025,28 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
         event.Skip();
         return;
     }
-    RECT lr{};
-    const bool haveListRect =
-        pendingList_ != nullptr &&
-        ::GetWindowRect(static_cast<HWND>(pendingList_->GetHWND()), &lr) != FALSE;
+    // 2026-12-04: the dwell is window-scoped — keep it while the cursor is
+    // anywhere inside the task monitor panel (list, buttons, blank space) or
+    // over the report popup. Only a true exit cancels the 2 s timer.
+    RECT panelRect{};
+    const bool havePanelRect =
+        ::GetWindowRect(static_cast<HWND>(GetHWND()), &panelRect) != FALSE;
     RECT prr{};
     const bool havePopupRect =
         reportPopup_ != nullptr &&
         ::GetWindowRect(static_cast<HWND>(reportPopup_->GetHWND()), &prr) != FALSE;
-    const bool cursorOverList =
-        haveCursor && haveListRect && ::IsWindowVisible(
-            static_cast<HWND>(pendingList_->GetHWND())) != FALSE &&
-        ::PtInRect(&lr, cp) != FALSE;
+    const bool cursorOverPanel =
+        haveCursor && havePanelRect && IsShownOnScreen() &&
+        ::PtInRect(&panelRect, cp) != FALSE;
     const bool cursorOverPopup =
         haveCursor && havePopupRect &&
         ::IsWindowVisible(static_cast<HWND>(reportPopup_->GetHWND())) != FALSE &&
         ::PtInRect(&prr, cp) != FALSE;
-    if (cursorOverList || cursorOverPopup) {
+    if (cursorOverPanel || cursorOverPopup) {
         event.Skip();
         return;
     }
-    suppressHoverId_.clear();  // pointer truly left the list/popup: hover resumes
+    suppressHoverId_.clear();  // pointer truly left the window/popup: hover resumes
     cancelDwell();
     lastHitRow_ = -1;
     hideReportPopup();
@@ -1001,6 +1058,10 @@ void TaskMonitorPanel::showReportPopup(const std::string& reportKey,
                                        int rowKind,
                                        const std::string& contentText,
                                        const wxPoint& pos) {
+    if (!reportPopupAllowed()) {
+        hideReportPopup();
+        return;
+    }
     // The caller has already resolved the content (own report for a step row,
     // composed parent+sections for a container row). Empty = nothing to show.
     if (contentText.empty()) {

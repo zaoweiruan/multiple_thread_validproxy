@@ -715,5 +715,42 @@ TEST_CASE("Report popup needs a selected row and a 2 s dwell", "[autotaskreport]
          << " windows=" << windowsDump);
     REQUIRE(shown);
 
+    // 2026-12-04: the popup is only valid while the 任务 page is selected.
+    // Switching to 日志 must close it and must not let a pending dwell re-open
+    // it while the page is hidden.
+    clickBottomOption(win, app.pid(), ids::BottomViewLogOptionName);
+    ::Sleep(1200);
+    REQUIRE(findReportPopup(app.pid(), title) == nullptr);
+    ::Sleep(2500);
+    REQUIRE(findReportPopup(app.pid(), title) == nullptr);
+
+    // Switching back re-arms nothing: the 2 s dwell must start over.
+    clickBottomOption(win, app.pid(), ids::BottomViewTaskOptionName);
+    ::Sleep(700);
+    REQUIRE(findReportPopup(app.pid(), title) == nullptr);
+
+    // A fresh 2 s dwell on the still-selected row shows it again.
+    bool shownAgain = false;
+    const DWORD againStart = ::GetTickCount();
+    while (static_cast<int>(::GetTickCount() - againStart) < 6000) {
+        if (::IsIconic(hMain) || !::IsWindowVisible(hMain)) restoreFrame(hMain);
+        if (!isRowSelected(hList, row)) clickRow(hList, row);
+        hoverOnce();
+        if (findReportPopup(app.pid(), title) != nullptr) {
+            shownAgain = true;
+            break;
+        }
+        ::Sleep(200);
+    }
+    REQUIRE(shownAgain);
+
+    // Any selection change closes the popup immediately.
+    const int otherRow = (row == 0) ? 1 : 0;
+    if (otherRow < listRowCount(hList)) {
+        clickRow(hList, otherRow);
+        ::Sleep(400);
+        REQUIRE(findReportPopup(app.pid(), title) == nullptr);
+    }
+
     deleteReportsForParent(parentId);
 }
