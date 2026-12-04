@@ -33,7 +33,8 @@ TaskReportService::TaskReportService(std::string logDir)
 
 std::string TaskReportService::formatReport(const task::TaskHandle& handle,
                                             const task::TaskStats& stats,
-                                            const std::string& updateMethods) const {
+                                            const std::string& updateMethods,
+                                            const std::string& targetName) const {
     std::ostringstream out;
 
     // A single clock snapshot so all three time fields share one reference
@@ -55,7 +56,13 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
     }
 
     out << "type: " << taskTypeToString(handle.type);
-    if (!handle.targetId.empty()) out << " targetId: " << handle.targetId;
+    // Subscription-scoped tasks show the subscription name; fall back to the
+    // stable id when the subscription was deleted or the name is unknown.
+    if (!targetName.empty()) {
+        out << " target: " << targetName;
+    } else if (!handle.targetId.empty()) {
+        out << " targetId: " << handle.targetId;
+    }
     out << "\n";
 
     // durationMinutes: floor minutes between the two steady stamps; -1 (either
@@ -127,9 +134,10 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
 
 std::string TaskReportService::publish(const task::TaskHandle& handle,
                                        const task::TaskStats& stats,
-                                       const std::string& updateMethods) {
+                                       const std::string& updateMethods,
+                                       const std::string& targetName) {
     const std::string key = handle.reportKey.empty() ? handle.taskId : handle.reportKey;
-    const std::string content = formatReport(handle, stats, updateMethods);
+    const std::string content = formatReport(handle, stats, updateMethods, targetName);
     const std::string filePath = logDir_ + "/report_" + key + ".txt";
 
     // Format + write OUTSIDE the lock: publish now runs on the queue worker

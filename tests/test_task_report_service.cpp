@@ -143,6 +143,33 @@ TEST_F(TaskReportServiceTest, FormatReportUsesHorizontalFieldLayout) {
               "total: 3 | success: 2 | failed: 1 | skipped: 0");
 }
 
+TEST_F(TaskReportServiceTest, FormatReportUsesSubscriptionNameForTarget) {
+    task::TaskHandle h;
+    h.taskId = "t6a";
+    h.type = task::TaskType::TEST_SUBSCRIPTION;
+    h.status = task::TaskStatus::COMPLETED;
+    h.targetId = "5015965712808616078";
+    const std::string r =
+        svc_.formatReport(h, task::TaskStats{}, "", "订阅名称 A");
+
+    const std::string typeLine = findLineStartingWith(r, "type: ");
+    EXPECT_NE(typeLine.find("target: 订阅名称 A"), std::string::npos) << typeLine;
+    EXPECT_EQ(typeLine.find("targetId:"), std::string::npos) << typeLine;
+}
+
+TEST_F(TaskReportServiceTest, FormatReportFallsBackToTargetId) {
+    task::TaskHandle h;
+    h.taskId = "t6c";
+    h.type = task::TaskType::TEST_SUBSCRIPTION;
+    h.status = task::TaskStatus::COMPLETED;
+    h.targetId = "5015965712808616078";
+    const std::string r = svc_.formatReport(h, task::TaskStats{}, "", "");
+    const std::string typeLine = findLineStartingWith(r, "type: ");
+    EXPECT_NE(typeLine.find("targetId: 5015965712808616078"), std::string::npos)
+        << typeLine;
+    EXPECT_EQ(typeLine.find("target: "), std::string::npos) << typeLine;
+}
+
 TEST_F(TaskReportServiceTest, FormatReportAddsSkippedOtherSubscriptionLine) {
     task::TaskHandle h; h.taskId = "t6b"; h.type = task::TaskType::IMPORT_PROXY_FILE;
     h.status = task::TaskStatus::COMPLETED;

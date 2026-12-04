@@ -85,7 +85,8 @@ AppController::AppController(sqlite3* db, const config::AppConfig& cfg)
                                           const task::TaskStats& s,
                                           const std::string& um) {
         if (!h.taskId.empty()) {
-            taskReportService_.publish(h, s, um);
+            const std::string targetName = getSubscriptionRemarks(h.targetId);
+            taskReportService_.publish(h, s, um, targetName);
         }
     });
 }

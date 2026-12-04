@@ -50,9 +50,11 @@ public:
     explicit TaskReportService(std::string logDir);
 
     // Build the report text without touching disk or shared state.
+    // targetName: resolved subscription remark (empty = fall back to targetId).
     std::string formatReport(const task::TaskHandle& handle,
                              const task::TaskStats& stats,
-                             const std::string& updateMethods) const;
+                             const std::string& updateMethods,
+                             const std::string& targetName = std::string()) const;
 
     // Format + write `logDir/report_<key>.txt` (overwrite), where `key` is
     // handle.reportKey when non-empty and handle.taskId otherwise (2026-12-01
@@ -63,7 +65,8 @@ public:
     // string on write failure WITHOUT updating the index and logs WARN.
     std::string publish(const task::TaskHandle& handle,
                         const task::TaskStats& stats,
-                        const std::string& updateMethods);
+                        const std::string& updateMethods,
+                        const std::string& targetName = std::string());
 
     // Copy the report for `key` into `out` under the lock. Returns false
     // (and leaves `out` untouched) when the key is absent — no empty entry is
