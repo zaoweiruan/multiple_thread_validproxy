@@ -528,21 +528,23 @@ if (controller_->isBusy()) {
 |------|------|------|
 | Debug 构建 | `cmake --preset debug` + `cmake --build --preset debug --parallel 6` | EXIT 0 |
 | 定向单测 | `ctest -R "TaskQueueTest|MutexPolicyTest|TaskTypeLabelTest|TaskStatsTest|TaskReportServiceTest|TaskCancelResetGuard|ProxyFileImportServiceTest"` | 7/7 passed |
-| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（135.41 s） |
-| UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（275.03 s；`UI_FLOATINGWIDGET` 既有 Disabled） |
-| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（275.63 s） |
+| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（109.53 s，最终 `86d6df4`） |
+| UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（`UI_FLOATINGWIDGET` 既有 Disabled） |
+| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（221.09 s） |
 | Release 构建 | `cmake --preset release` + `cmake --build --preset release --parallel 6` | EXIT 0 |
 | Release 打包校验 | `scripts/package-win7-release.ps1` | EXIT 0；两个全静态 EXE，无 MinGW/wx 运行时 DLL，无需 zip |
-| Release 冒烟 | `ctest --test-dir build-msvcrt-win32-release -R "ProxyFileImportServiceTest|UI_MENUACTION|UI_TASKREPORTHOVER|UI_AUTOTASKREPORT"` | 5/5 passed（96.09 s） |
+| Release 冒烟 | `ctest --test-dir build-msvcrt-win32-release -R "ProxyFileImportServiceTest|SubscriptionParserTest|UI_MENUACTION"` | 3/3 passed（14.41 s；最终 `86d6df4` 构建） |
 
 Release 产物（`bin/`，未发布）：
 
 | 文件 | 大小 | sha256 |
 |------|------|--------|
-| `validproxy.exe` | 31,506,288 B | `4EC1529D6A4419CBC852635A7ED96045287EAF188E6A98EF69FD8003BC1C98AD` |
-| `validproxy-cli.exe` | 10,021,253 B | `8BC98514C2FDC5267725F5E76C9FC5C29DFE03EF750DB3F9A6E7A8527A644EC6` |
+| `validproxy.exe` | 31,508,141 B | `68F8E952AB92663E9EFAFC9ED6B63D748293DCC3C4F2B33440A1C1DECB06D42E` |
+| `validproxy-cli.exe` | 10,023,106 B | `30C964935ABA56F232E52E0C411BD6F5B4DE003D3392AC988F9E089E8EC555BC` |
 
-版本自报：`v1.6.3-13-g581d58e-dirty`，`Git commit: 581d58e`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）；代码提交本身为 `581d58e`。
+版本自报：`v1.6.3-15-g86d6df4-dirty`，`Git commit: 86d6df4`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
+
+> 说明：上表为 2026-12-04 最终 Release；此前 `581d58e` 构建已被 `86d6df4`（`//` 元数据/base64 解析修复，见 `docs/bugfix/2026-12-04-Bugfix-SubscriptionParser-MetadataComments-v1.0.md`）取代。
 
 ### 9.3 未验证项
 
