@@ -3,7 +3,7 @@ title: "docs: Project Plans Tracker — global plan index and progress tracker"
 type: docs
 status: maintained
 date: 2026-05-11
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 # Project Plans Tracker
@@ -17,6 +17,7 @@ updated: 2026-12-02
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-04 | impl | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md | **从文件导入代理已实现（P0–P5）** — commit `581d58e`；Debug 构建 0、定向 7/7、非 UI 71/71（135.41 s）、UI 18/18（275.03 s）、`build-and-test.bat` EXIT 0（275.63 s）；Release 全静态 `validproxy.exe` 31,506,288 B / `validproxy-cli.exe` 10,021,253 B，`package-win7-release.ps1` EXIT 0，Release 冒烟 5/5；未发布；文件对话框实际点击路径未自动化（见 Spec §9.3） |
 | 2026-12-02 | review | docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.2.md | **第三轮窄口径 delta 评审（两路均完成）** — CONDITIONAL PASS：`isRunning_=true` 漏写、COMMIT rc 未校验、异常路径无回滚、运行中取消报告带已回滚计数、行数 off-by-one、base64 绕过行数前置、`+407` 撞号；全部处置 → v1.3 |
 | 2026-12-02 | spec | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md | **从文件导入代理 v1.3** — 在 v1.2 基础上：`isRunning_=true`；BEGIN/COMMIT rc 校验 + 异常 finalize/ROLLBACK + 入口拒绝遗留事务；取消报告归零；行数 `\n`+末行修正；base64 只做解析后兜底；`failedOnly/failedTotal` 分离；`TaskStats.skippedOtherSub` 追加末尾；命令 ID `+410`；AC 27 条 |
 | 2026-12-02 | plan | docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.3.md | **上述实现计划** — P0 取消/committed/forceRelease 变体；P1 TaskType/i18n；P2 可见性/事务/统计；P3 服务（路径/限流/base64 边界）；P4 入队/状态栏/门禁；P5 UI（先选中）与全量门禁 |

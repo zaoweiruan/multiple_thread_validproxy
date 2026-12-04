@@ -4,7 +4,7 @@
 - **类型**: spec
 - **模块**: `TaskType` / `TaskQueue` / `AppController` / `SubscriptionPanel` / `MainFrame` / 新增 `ProxyFileImportService`
 - **日期**: 2026-12-02
-- **状态**: 🟡 draft（第三轮评审后修订，未实现）
+- **状态**: 📝 implemented（2026-12-04；验证见 §9）
 - **取代**: `…-v1.0.md`、`…-v1.1.md`、`…-v1.2.md`（保留作审计）
 - **评审**:
   - 第一轮：`docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.0.md`
@@ -500,7 +500,57 @@ if (controller_->isBusy()) {
 | R14 | 整段 base64 无法在 parse 前做行数门禁 | 解析期仍可能物化大量对象 | 解析后 `maxProfiles` 兜底；文档明确不承诺 base64 低内存 |
 | R15 | UI 文件对话框 UIA 可能找不到 Edit/按钮 | AC-4/11/18 自动化受限 | 用例不注册为通过；手工验收；不伪造 |
 
-## 9. 变更记录
+## 9. 实现与验证（2026-12-04）
+
+### 9.1 实现落点
+
+| 模块 | 落点 |
+|------|------|
+| 任务类型 | `include/task/TaskType.h` / `src/task/TaskType.cpp` / `src/task/MutexPolicy.cpp` |
+| 队列取消/终态 | `include/task/TaskQueue.h`（`TaskContext::committed`、atomic `currentCancelFlag_`）/ `src/task/TaskQueue.cpp` |
+| 写库 | `include/SubitemUpdaterV2.h`（`updateProfileItems` 提 public、`ProfileWriteStats`）/ `src/SubitemUpdaterV2.cpp` |
+| 导入服务 | `include/service/ProxyFileImportService.h` / `src/service/ProxyFileImportService.cpp` |
+| UI | `src/ui/AppController.*`、`src/ui/MainFrame.*`、`src/ui/SubscriptionPanel.*`、`src/ui/TaskMonitorPanel.cpp` |
+| 报告 | `src/task/TaskReportService.cpp`（可选 `skipped (other subscription)` 行） |
+| i18n | `resources/i18n/strings.json` + 生成的 `StringId.h` / `StringTable.cpp` |
+| 测试 | `tests/test_proxy_file_import.cpp`（20 例）、`tests/test_task_queue.cpp`（取消/committed）、`tests/test_task_report_service.cpp`、`tests/test_task_stats.cpp`、`tests/test_mutex_policy.cpp`、`tests/test_task_type.cpp`、`tests/ui/TestMenuAction.cpp`、`tests/ui/framework/ListView.h` |
+| 构建 | `CMakeLists.txt`（CORE_SOURCES + `ProxyFileImportServiceTest`） |
+
+实现期偏差：
+
+- `TaskReportService` 只在 `skippedOtherSub > 0` 时追加一行，既有报告格式不变。
+- UI 文件对话框的**实际导入**未自动化：`UI_MENUACTION` 覆盖菜单项存在与"无选中订阅"提示；文件选择/导入链路由服务单测与手工验收覆盖（见 §9.3 未验证项）。
+- UI 门禁期间发现：锁定/RDP 断开等场景 `GetCursorPos()` 失败时，`TaskMonitorPanel::onListLeave` 原先把"未知"当"离开"并取消 dwell；现改为无法取得光标时保留 dwell/浮层。该修复与导入功能同批交付。
+
+### 9.2 验证结果（2026-12-04）
+
+| 项目 | 命令 | 结果 |
+|------|------|------|
+| Debug 构建 | `cmake --preset debug` + `cmake --build --preset debug --parallel 6` | EXIT 0 |
+| 定向单测 | `ctest -R "TaskQueueTest|MutexPolicyTest|TaskTypeLabelTest|TaskStatsTest|TaskReportServiceTest|TaskCancelResetGuard|ProxyFileImportServiceTest"` | 7/7 passed |
+| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（135.41 s） |
+| UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（275.03 s；`UI_FLOATINGWIDGET` 既有 Disabled） |
+| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（275.63 s） |
+| Release 构建 | `cmake --preset release` + `cmake --build --preset release --parallel 6` | EXIT 0 |
+| Release 打包校验 | `scripts/package-win7-release.ps1` | EXIT 0；两个全静态 EXE，无 MinGW/wx 运行时 DLL，无需 zip |
+| Release 冒烟 | `ctest --test-dir build-msvcrt-win32-release -R "ProxyFileImportServiceTest|UI_MENUACTION|UI_TASKREPORTHOVER|UI_AUTOTASKREPORT"` | 5/5 passed（96.09 s） |
+
+Release 产物（`bin/`，未发布）：
+
+| 文件 | 大小 | sha256 |
+|------|------|--------|
+| `validproxy.exe` | 31,506,288 B | `4EC1529D6A4419CBC852635A7ED96045287EAF188E6A98EF69FD8003BC1C98AD` |
+| `validproxy-cli.exe` | 10,021,253 B | `8BC98514C2FDC5267725F5E76C9FC5C29DFE03EF750DB3F9A6E7A8527A644EC6` |
+
+版本自报：`v1.6.3-13-g581d58e-dirty`，`Git commit: 581d58e`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）；代码提交本身为 `581d58e`。
+
+### 9.3 未验证项
+
+- 在真实 GUI 中通过**文件对话框**选择文件并完成导入：未做 UI 自动化（native common item dialog），也未做人工点击验收。服务层 20 例覆盖解析/写库/取消/统计；菜单命令与无选中订阅提示由 `UI_MENUACTION` 覆盖。
+- >MAX_PATH / UNC 路径、真实 GBK 备注文本：仅边界设计，未现场验证。
+- 静默探活与导入并发时，取消回滚会丢一轮探活结果（设计已接受，未做注入测试）。
+
+## 10. 变更记录
 
 | 版本 | 日期 | 变更 |
 |------|------|------|

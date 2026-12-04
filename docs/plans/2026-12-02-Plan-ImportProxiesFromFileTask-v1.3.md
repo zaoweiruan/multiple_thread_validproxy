@@ -1,7 +1,7 @@
 # Plan 2026-12-02 从本地文本文件批量导入代理（TaskQueue 队列任务） 实现计划 v1.3
 
 - **日期**: 2026-12-02
-- **类型**: plan
+- **状态**: 📝 implemented（2026-12-04；验证见 Spec v1.3 §9）
 - **来源 Spec**: `docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md`
 - **取代**: `docs/plans/2026-12-02-Plan-ImportProxiesFromFileTask-v1.0.md`、`…-v1.1.md`、`…-v1.2.md`
 - **评审**: `docs/reviews/2026-12-02-Review-ImportProxiesFromFileTask-v1.2.md`（第三轮）
