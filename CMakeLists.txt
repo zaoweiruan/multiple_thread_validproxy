@@ -607,6 +607,7 @@ set(CORE_SOURCES
     src/service/ShareLinkExportService.cpp
     src/service/DatabaseMaintenanceService.cpp
     src/service/AutoTaskService.cpp
+    src/service/ProxyFileImportService.cpp
     src/ProcessExitListener.cpp
     src/ProcessInspector.cpp
     src/ProxyRuntimeHistory.cpp
@@ -1318,6 +1319,29 @@ set_target_properties(test_task_stats_exposure PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
 )
 add_test(NAME TaskStatsExposureTest COMMAND test_task_stats_exposure)
+
+# P3 (2026-12-02 local file import): service + updateProfileItems write stats.
+add_executable(test_proxy_file_import tests/test_proxy_file_import.cpp ${CORE_SOURCES})
+target_include_directories(test_proxy_file_import PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(USE_GRPC_API)
+    target_compile_definitions(test_proxy_file_import PRIVATE USE_GRPC_API=1)
+endif()
+target_link_libraries(test_proxy_file_import PRIVATE
+    gtest_main
+    gtest
+    ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a
+    ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libboost_json-gcc14-mt-x64-1_91.a
+    Threads::Threads
+    CURL::libcurl
+    -ldbghelp
+    -lws2_32
+)
+set_target_properties(test_proxy_file_import PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+)
+add_test(NAME ProxyFileImportServiceTest COMMAND test_proxy_file_import)
 
 add_executable(test_profile_ex_item_dao tests/test_profile_ex_item_dao.cpp src/ProfileExItemDAO.cpp src/Logger.cpp src/LoggerInstance.cpp src/Utils.cpp)
 target_include_directories(test_profile_ex_item_dao PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -238,7 +238,7 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     //    validates WM_MOUSEMOVE against WindowFromPoint) then post a
     //    client-coordinate WM_MOUSEMOVE to the list. ─────────────────────
     POINT rowPt{};
-    REQUIRE(listRowCenterScreen(hList, finishedRow, &rowPt));
+    REQUIRE(pickListRowPoint(hList, finishedRow, &rowPt));
     ::SetCursorPos(rowPt.x, rowPt.y);
     // 2026-12-02: the popup now also requires the row to be selected; click it
     // once before dwelling. The 2 s dwell timer starts on the next motion.
@@ -270,7 +270,7 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
             ::SetForegroundWindow(hMain);
             ::Sleep(120);
             POINT rp{};
-            if (listRowCenterScreen(hList, finishedRow, &rp)) {
+            if (pickListRowPoint(hList, finishedRow, &rp)) {
                 ::SetCursorPos(rp.x, rp.y);
                 ::Sleep(50);
                 POINT rc = rp;
@@ -279,6 +279,17 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
                                MAKELPARAM(rc.x, rc.y));
             }
             continue;
+        }
+        // Re-post the motion while polling: a task-completion refresh can
+        // rebuild the rows and cancel the dwell timer; one synthetic motion is
+        // not enough to survive that race.
+        POINT rp{};
+        if (pickListRowPoint(hList, finishedRow, &rp)) {
+            ::SetCursorPos(rp.x, rp.y);
+            ::Sleep(40);
+            POINT rc = rp;
+            ::ScreenToClient(hList, &rc);
+            ::PostMessageW(hList, WM_MOUSEMOVE, 0, MAKELPARAM(rc.x, rc.y));
         }
         hPopup = findReportPopup(fx.pid(), popupTitle);
         if (hPopup) break;

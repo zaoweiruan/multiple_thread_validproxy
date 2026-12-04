@@ -27,6 +27,7 @@ enum class TaskType {
     AUTO_TASK,             // auto task pipeline
     PROBE_POOL_MEMBERS,    // proxy pool member health probe (batch)
     PROBE_MEMBER,          // single pool member probe
+    IMPORT_PROXY_FILE,     // import share links from a local text file
 };
 
 enum class TaskStatus {
@@ -66,6 +67,10 @@ struct TaskStats {
     int failed = 0;
     int skipped = 0;
     std::vector<TaskFailure> failures;
+    // Subset of `skipped`: nodes that already belonged to a DIFFERENT
+    // subscription. Appended after `failures` so existing positional
+    // initialisers {total, success, failed, skipped} stay valid.
+    int skippedOtherSub = 0;
 };
 
 struct TaskHandle {

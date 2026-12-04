@@ -15,6 +15,22 @@
 
 using namespace uitest;
 
+TEST_CASE("Import proxy file command prompts without a selected subscription",
+          "[menu][importproxyfile]") {
+    AppFixture fx;
+    REQUIRE(fx.ready());
+    const HWND hwnd = fx.app().mainWindow();
+    REQUIRE(hwnd != nullptr);
+
+    // 6115 = wxID_HIGHEST + 115 (ID_MENU_IMPORT_PROXY_FILE).
+    ::PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(6115, 0), 0);
+    const DialogReport rep = findPopup(fx.pid(), WindowKind::Unknown, 3000);
+    INFO(toUtf8(dialogSummary(rep)));
+    REQUIRE(rep.found);
+    CHECK(rep.body.find(L"请先选择一个订阅") != std::wstring::npos);
+    closePopup(rep);
+}
+
 TEST_CASE("Menu main frame exposes a native menu bar", "[menu][sensing]") {
     AppFixture fx;
     REQUIRE(fx.ready());
@@ -58,8 +74,9 @@ TEST_CASE("Menu main frame exposes a native menu bar", "[menu][sensing]") {
     // Every leaf item must be reachable by its pinned caption, and the two
     // top-level menus asserted here must carry their "&" mnemonic prefix.
     const wchar_t* const leaves[] = {
-        ids::MenuImportSubItem, ids::MenuUpdateAllItem, ids::MenuSyncDbItem,
-        ids::MenuExitItem,      ids::MenuFindProxyItem,  ids::MenuFindBestItem,
+        ids::MenuImportSubItem, ids::MenuImportProxyFileItem, ids::MenuUpdateAllItem,
+        ids::MenuSyncDbItem,    ids::MenuExitItem,      ids::MenuFindProxyItem,
+        ids::MenuFindBestItem,
         ids::MenuDedupItem,     ids::MenuExportItem,    ids::MenuGenConfigItem,
         ids::MenuStandaloneMonItem, ids::MenuAutoTaskRunItem,
         ids::MenuAutoTaskResumeItem, ids::MenuCancelTaskItem,

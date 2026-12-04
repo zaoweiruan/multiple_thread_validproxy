@@ -11,7 +11,10 @@
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
 #include <wx/checkbox.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <ctime>
+#include <filesystem>
 #include <algorithm>
 #include <cctype>
 #include <iomanip>
@@ -36,6 +39,9 @@ enum {
     ID_SUB_IMPORT,
     ID_SUB_REFRESH,
     ID_SUB_DELETE_PROXIES,
+    // Explicit +410: the implicit next value would be +407, which is already
+    // used by ProxyListPanel::ID_CONTEXT_ADD_TO_POOL.
+    ID_SUB_IMPORT_PROXY_FILE = wxID_HIGHEST + 410,
 };
 
 // 列宽：英文列名（ValidProxies / TotalProxies / UpdatedTime）明显长于中文，
@@ -61,6 +67,7 @@ wxBEGIN_EVENT_TABLE(SubscriptionPanel, wxPanel)
     EVT_MENU(ID_SUB_TEST, SubscriptionPanel::onTestSubscription)
     EVT_MENU(ID_SUB_DELETE_PROXIES, SubscriptionPanel::onDeleteProxies)
     EVT_MENU(ID_SUB_IMPORT, SubscriptionPanel::onImportSubscription)
+    EVT_MENU(ID_SUB_IMPORT_PROXY_FILE, SubscriptionPanel::onImportProxyFile)
     EVT_MENU(ID_SUB_REFRESH, SubscriptionPanel::onRefreshSubscription)
 wxEND_EVENT_TABLE()
 
@@ -377,6 +384,8 @@ void SubscriptionPanel::onContextMenu(wxDataViewEvent&) {
     menu.AppendSeparator();
     menu.Append(ID_SUB_REFRESH, i18n::wx(i18n::StrId::Subscription_Menu_Refresh));
     menu.Append(ID_SUB_IMPORT, i18n::wx(i18n::StrId::Subscription_Menu_Add));
+    menu.Append(ID_SUB_IMPORT_PROXY_FILE,
+                i18n::wx(i18n::StrId::Subscription_Menu_ImportProxyFile));
 
     // Disable context-dependent items if nothing selected
     if (subId.empty()) {
@@ -385,6 +394,7 @@ void SubscriptionPanel::onContextMenu(wxDataViewEvent&) {
         menu.Enable(ID_SUB_EDIT, false);
         menu.Enable(ID_SUB_DELETE, false);
         menu.Enable(ID_SUB_DELETE_PROXIES, false);
+        menu.Enable(ID_SUB_IMPORT_PROXY_FILE, false);
     }
 
     PopupMenu(&menu);
@@ -543,6 +553,12 @@ void SubscriptionPanel::RefreshContextMenu() {
 }
 
 void SubscriptionPanel::onImportSubscription(wxCommandEvent&) {
+    if (controller_ && controller_->isBusy()) {
+        wxMessageBox(i18n::wx(i18n::StrId::Subscription_Message_QueueBusySave),
+                     i18n::wx(i18n::StrId::Subscription_Dialog_TaskInProgress),
+                     wxOK | wxICON_WARNING);
+        return;
+    }
     wxTextEntryDialog dlg(this, "Enter subscription URL:", "Import Subscription", "");
     dlg.CentreOnScreen();
     if (dlg.ShowModal() == wxID_OK) {
@@ -552,6 +568,29 @@ void SubscriptionPanel::onImportSubscription(wxCommandEvent&) {
             loadSubscriptions();
         }
     }
+}
+
+void SubscriptionPanel::onImportProxyFile(wxCommandEvent&) {
+    const std::string subId = getSelectedSubId();
+    if (subId.empty()) {
+        wxMessageBox(i18n::wx(i18n::StrId::ImportProxy_Message_NoSubscription),
+                     i18n::wx(i18n::StrId::ImportProxy_Dialog_Title),
+                     wxOK | wxICON_INFORMATION);
+        return;
+    }
+    static wxString lastImportDir;
+    wxFileDialog dlg(wxGetTopLevelParent(this),
+                     i18n::wx(i18n::StrId::ImportProxy_Dialog_Title),
+                     lastImportDir, "",
+                     i18n::wx(i18n::StrId::ImportProxy_FileDialog_Wildcard),
+                     wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (dlg.ShowModal() != wxID_OK) return;
+    const wxString path = dlg.GetPath();
+    if (path.empty()) return;
+    lastImportDir = wxFileName(path).GetPath();
+    controller_->importProxiesFromFileAsync(
+        std::filesystem::path(path.ToStdWstring()), subId,
+        wxGetTopLevelParent(this));
 }
 
 // -------------------------------------------------------------------

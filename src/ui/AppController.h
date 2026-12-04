@@ -7,6 +7,7 @@
 #include <unordered_set>
 #include <tuple>
 #include <atomic>
+#include <filesystem>
 #include <thread>
 #include <memory>
 #include <sqlite3.h>
@@ -155,6 +156,11 @@ bool setUiLanguage(i18n::Language lang);
     void updateSubscriptionAsync(const std::string& subId, wxEvtHandler* wxHandler);
   void updateAllSubscriptionsAsync(wxEvtHandler* wxHandler);
   bool importSubscription(const std::string& url, wxEvtHandler* wxHandler);
+  // Local text-file proxy import; the whole read/parse/write runs on the
+  // TaskQueue worker. subId must reference an existing subscription.
+  void importProxiesFromFileAsync(const std::filesystem::path& filePath,
+                                  const std::string& subId,
+                                  wxEvtHandler* wxHandler);
 
 // Proxies
 std::vector<db::models::Profileitem> loadProxies(const std::string& subId = "");

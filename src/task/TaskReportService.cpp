@@ -103,6 +103,12 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
     out << "---- statistics ----\n";
     out << "total: " << stats.total << " | success: " << stats.success
         << " | failed: " << stats.failed << " | skipped: " << stats.skipped << "\n";
+    // Optional breakdown for local-file imports: skipped rows that already
+    // belonged to a different subscription. Emitted only when non-zero so the
+    // historical report format is unchanged for every existing task type.
+    if (stats.skippedOtherSub > 0) {
+        out << "skipped (other subscription): " << stats.skippedOtherSub << "\n";
+    }
 
     // ── failed subscription identities (update tasks, 2026-11-26) ──
     if (!stats.failures.empty()) {

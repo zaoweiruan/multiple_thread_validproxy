@@ -480,3 +480,81 @@ TEST(TaskQueueFinishedTest, BodyOutcomeOverrideReportsFailed) {
     }
     EXPECT_TRUE(rowFailed);
 }
+
+// ---------------------------------------------------------------------------
+// P0 (2026-12-02 file import): TaskContext::cancelFlag must be the worker's
+// localCancel, not a submit-time atomic that nobody signals.
+// ---------------------------------------------------------------------------
+TEST(TaskQueueCancelTest, ContextFlagReflectsCancelCurrent) {
+    task::TaskQueue q;
+    std::atomic<bool> started{false};
+    std::atomic<bool> observed{false};
+    std::atomic<int> sinkStatus{-1};
+    q.setTaskFinishedSink([&](const task::TaskHandle& h,
+                              const task::TaskStats&,
+                              const std::string&) {
+        sinkStatus.store(static_cast<int>(h.status));
+    });
+
+    q.submit(task::TaskType::TEST_ALL,
+        [&](task::TaskContext& ctx) {
+            started.store(true);
+            for (int i = 0; i < 600 && !observed.load(); ++i) {
+                observed.store(ctx.isCancelled());
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }, 1);
+
+    ASSERT_TRUE(waitUntil([&] { return started.load(); }, 2000));
+    q.cancelCurrent();
+    EXPECT_TRUE(waitUntil([&] { return sinkStatus.load() >= 0; }, 15000));
+    EXPECT_TRUE(observed.load()) << "ctx.isCancelled() never saw cancelCurrent()";
+    EXPECT_EQ(sinkStatus.load(), static_cast<int>(task::TaskStatus::CANCELLED));
+}
+
+TEST(TaskQueueCancelTest, CommittedTaskSurvivesForceRelease) {
+    task::TaskQueue q;
+    std::atomic<bool> running{false};
+    std::atomic<bool> finish{false};
+    std::mutex sinkMutex;
+    std::vector<task::TaskStatus> sinkStatuses;
+    q.setTaskFinishedSink([&](const task::TaskHandle& h,
+                              const task::TaskStats&,
+                              const std::string&) {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        sinkStatuses.push_back(h.status);
+    });
+
+    const task::TaskHandle h = q.submit(task::TaskType::TEST_ALL,
+        [&](task::TaskContext& ctx) {
+            ctx.committed = true;
+            running.store(true);
+            while (!finish.load()) sleepMs(2);
+        }, 1);
+    ASSERT_TRUE(waitUntil([&] { return running.load(); }, 2000));
+
+    q.cancelCurrent();
+    q.forceRelease();
+    finish.store(true);
+
+    ASSERT_TRUE(waitUntil([&] {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        return !sinkStatuses.empty();
+    }, 5000));
+    {
+        std::lock_guard<std::mutex> lock(sinkMutex);
+        EXPECT_EQ(sinkStatuses[0], task::TaskStatus::COMPLETED)
+            << "a committed task must not be reported as CANCELLED";
+    }
+
+    int rows = 0;
+    bool completedRow = false;
+    for (const task::TaskHandle& item : q.snapshot().history) {
+        if (item.taskId == h.taskId) {
+            ++rows;
+            completedRow = item.status == task::TaskStatus::COMPLETED;
+        }
+    }
+    EXPECT_EQ(rows, 1);
+    EXPECT_TRUE(completedRow);
+}

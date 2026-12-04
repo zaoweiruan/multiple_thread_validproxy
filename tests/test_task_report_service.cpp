@@ -143,6 +143,24 @@ TEST_F(TaskReportServiceTest, FormatReportUsesHorizontalFieldLayout) {
               "total: 3 | success: 2 | failed: 1 | skipped: 0");
 }
 
+TEST_F(TaskReportServiceTest, FormatReportAddsSkippedOtherSubscriptionLine) {
+    task::TaskHandle h; h.taskId = "t6b"; h.type = task::TaskType::IMPORT_PROXY_FILE;
+    h.status = task::TaskStatus::COMPLETED;
+    task::TaskStats st;
+    st.total = 4;
+    st.success = 1;
+    st.skipped = 3;
+    st.skippedOtherSub = 2;
+    const std::string r = svc_.formatReport(h, st, "");
+    EXPECT_NE(r.find("skipped (other subscription): 2"), std::string::npos) << r;
+
+    task::TaskStats none;
+    none.total = 1;
+    none.success = 1;
+    const std::string r0 = svc_.formatReport(h, none, "");
+    EXPECT_EQ(r0.find("skipped (other subscription):"), std::string::npos);
+}
+
 TEST_F(TaskReportServiceTest, FormatReportListsFailedSubscriptions) {
     task::TaskHandle h; h.taskId = "t7"; h.type = task::TaskType::UPDATE_ALL;
     h.status = task::TaskStatus::COMPLETED;

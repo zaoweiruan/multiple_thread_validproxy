@@ -123,13 +123,6 @@ TaskHandle TaskQueue::submit(TaskType type, TaskFunc func, int priority, TaskCal
     entry.priority = priority;
     entry.createdAt = std::chrono::steady_clock::now();
 
-    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
-    // store cancelFlag in handle? We'll keep in Entry via lambda capture? Need access in worker.
-    // We'll store as shared_ptr in a parallel map? Simpler: put cancelFlag into Entry and pass raw to context.
-    // But Entry is moved into queue; we need retrieve. We'll add field in Entry.
-    // (Entry already has handle; add cancelFlag field dynamically? Add to struct in header.)
-    // For now, store in a local and capture by value in wrapper.
-
     TaskHandle handle = entry.handle;
 
     // Unified queue trace: every submitted task logs here, so tasks whose
@@ -146,13 +139,10 @@ TaskHandle TaskQueue::submit(TaskType type, TaskFunc func, int priority, TaskCal
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        // wrap func to inject cancel flag
-        auto flag = cancelFlag;
-        TaskFunc original = entry.func;
-        entry.func = [original, flag](TaskContext& ctx) {
-            ctx.cancelFlag = flag.get();
-            original(ctx);
-        };
+        // No wrapper: workerLoop owns the per-task localCancel atomic and
+        // assigns it to ctx.cancelFlag. A submit-time wrapper used to overwrite
+        // that pointer with a never-signalled atomic, which made
+        // TaskContext::isCancelled() permanently false.
         queue_.push(std::move(entry));
     }
     cv_.notify_one();
@@ -169,7 +159,8 @@ void TaskQueue::cancel(const std::string& taskId) {
         // If current task, set cancel flag.
         if (current_.taskId == taskId) {
             cancelRequested_.store(true);
-            if (currentCancelFlag_) currentCancelFlag_->store(true);
+            std::atomic<bool>* flag = currentCancelFlag_.load();
+            if (flag != nullptr) flag->store(true);
             return;
         }
         // Remove from queue if present (rebuild queue without it).
@@ -221,7 +212,8 @@ void TaskQueue::cancelAllPending() {
 
 void TaskQueue::cancelCurrent() {
     cancelRequested_.store(true);
-    if (currentCancelFlag_) currentCancelFlag_->store(true);
+    std::atomic<bool>* flag = currentCancelFlag_.load();
+    if (flag != nullptr) flag->store(true);
 }
 
 void TaskQueue::forceRelease() {
@@ -494,10 +486,10 @@ void TaskQueue::workerLoop() {
 
         // reset cancel flag for this task
         cancelRequested_.store(false);
-        // We need cancel flag pointer; store in currentCancelFlag_? But worker single-threaded.
-        // We'll create a local atomic and point currentCancelFlag_ to it.
+        // Per-task cancellation flag. cancel()/cancelCurrent() signal this
+        // atomic; ctx.cancelFlag points at it (no submit-time wrapper).
         std::atomic<bool> localCancel{false};
-        currentCancelFlag_ = &localCancel;
+        currentCancelFlag_.store(&localCancel);
 
         entry.handle.status = TaskStatus::RUNNING;
         entry.handle.startedAt = std::to_string(
@@ -556,8 +548,11 @@ void TaskQueue::workerLoop() {
             // the same mutex_, so the two are totally ordered: whichever runs
             // first decides, and the row and the completion sink can never
             // disagree (e.g. row CANCELLED + report COMPLETED).
-            const bool cancelled =
+            const bool cancelIntent =
                 localCancel.load() || cancelRequested_.load();
+            // A task that already committed must not be downgraded to
+            // CANCELLED: the terminal status has to match the data on disk.
+            const bool cancelled = cancelIntent && !ctx.committed;
             const bool bodyFailed = ctx.hasOutcome && ctx.outcome == TaskStatus::FAILED;
             entry.handle.status = cancelled ? TaskStatus::CANCELLED :
                                   ((failed || bodyFailed) ? TaskStatus::FAILED :
@@ -589,7 +584,7 @@ void TaskQueue::workerLoop() {
         }
 
         busy_.store(false);
-        currentCancelFlag_ = nullptr;
+        currentCancelFlag_.store(nullptr);
     }
     running_.store(false);
 }

@@ -962,6 +962,13 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
     // left both (moving onto the popup or staying on the row keeps it).
     POINT cp{};
     const bool haveCursor = ::GetCursorPos(&cp) != FALSE;
+    if (!haveCursor) {
+        // Locked/RDP-disconnected or non-input desktops make GetCursorPos
+        // fail. We cannot prove the pointer left, so keep the dwell/popup
+        // instead of treating "unknown" as "left".
+        event.Skip();
+        return;
+    }
     RECT lr{};
     const bool haveListRect =
         pendingList_ != nullptr &&

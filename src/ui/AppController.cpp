@@ -9,6 +9,7 @@
 #include "ui/AsyncOperationGuard.h"
 #include "ui/ScopeGuard.h"
 #include "service/DatabaseConnectionService.h"
+#include "service/ProxyFileImportService.h"
 
 using ui::AsyncOperationGuard;
 using ui::ScopeGuard;
@@ -470,6 +471,65 @@ bool AppController::importSubscription(const std::string& url, wxEvtHandler* wxH
         Logger::write(std::string("Import error: ") + e.what(), LogLevel::ERR);
         return false;
     }
+}
+
+void AppController::importProxiesFromFileAsync(const std::filesystem::path& filePath,
+                                               const std::string& subId,
+                                               wxEvtHandler* wxHandler) {
+    taskQueue_.submit(task::TaskType::IMPORT_PROXY_FILE,
+        [this, filePath, subId, wxHandler](task::TaskContext& ctx) {
+            ScopeGuard<std::atomic<bool>> _guard{isRunning_};
+            isRunning_ = true;
+            ScopeGuard<std::atomic<int>> _taskGuard{currentTaskType_};
+            currentTaskType_.store(static_cast<int>(task::TaskType::IMPORT_PROXY_FILE));
+            cancelRequested_ = false;
+
+            ctx.progress(0, 1, "import: reading file");
+            service::ProxyFileImportService importer(db_, config_);
+            service::ProxyFileImportResult result =
+                importer.importFile(filePath, subId, ctx.cancelFlag);
+
+            if (result.status == service::ProxyFileImportResult::Status::Cancelled) {
+                Logger::write("Proxy file import cancelled", LogLevel::INFO);
+                return;
+            }
+
+            task::TaskStats local;
+            local.total = result.total;
+            local.success = result.success;
+            local.skipped = result.skipped;
+            local.skippedOtherSub = result.skippedOtherSub;
+            local.failed = result.failed;
+            for (const std::string& sample : result.invalidSamples) {
+                task::TaskFailure failure;
+                failure.name = sample;
+                local.failures.push_back(failure);
+            }
+            ctx.addStats(local);
+
+            if (result.status == service::ProxyFileImportResult::Status::Failed) {
+                ctx.hasOutcome = true;
+                ctx.outcome = task::TaskStatus::FAILED;
+            } else {
+                // Ok means no unresolved transaction, including the all-invalid
+                // path where updateProfileItems never opened one.
+                ctx.committed = true;
+            }
+
+            if (wxHandler != nullptr) {
+                wxQueueEvent(wxHandler, new StatusUpdateEvent(
+                    0, std::string(ui::refresh_cmd::kRowsChanged)));
+                const std::string summary = result.ok()
+                    ? i18n::u8f(i18n::StrId::ImportProxy_Status_Imported,
+                                {std::to_string(result.success),
+                                 std::to_string(result.skipped),
+                                 std::to_string(result.skippedOtherSub),
+                                 std::to_string(result.invalid),
+                                 std::to_string(result.failedOnly)})
+                    : i18n::u8f(i18n::StrId::ImportProxy_Status_Failed, {result.error});
+                wxQueueEvent(wxHandler, new StatusUpdateEvent(0, summary));
+            }
+        }, 1, task::TaskCallbacks{}, subId);
 }
 
 // ---------------------------------------------------------------

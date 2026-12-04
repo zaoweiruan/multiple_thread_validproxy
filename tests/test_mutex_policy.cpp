@@ -28,3 +28,10 @@ TEST(MutexPolicyTest, ProbeVsWorkerJoinOrCancel) {
 TEST(MutexPolicyTest, NoneAllowsAll) {
     EXPECT_TRUE(MutexPolicy::canRunConcurrently(TaskType::NONE, TaskType::TEST_ALL));
 }
+
+TEST(MutexPolicyTest, ImportProxyFileIsWorkerTask) {
+    EXPECT_FALSE(MutexPolicy::canRunConcurrently(
+        TaskType::IMPORT_PROXY_FILE, TaskType::UPDATE_ALL));
+    EXPECT_FALSE(MutexPolicy::canRunConcurrently(
+        TaskType::IMPORT_PROXY_FILE, TaskType::DEDUP));
+}

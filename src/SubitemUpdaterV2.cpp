@@ -871,36 +871,70 @@ std::vector<db::models::Profileitem> SubitemUpdaterV2::parseSubscription(const s
      SubscriptionParser parser;
      return parser.parse(content, subid);
  }
-bool SubitemUpdaterV2::updateProfileItems(const std::string& subid, const std::vector<db::models::Profileitem>& profiles) {
-    (void)subid; // Kept for API compatibility, dedup now handles duplicates without delete-by-subid
-    // Empty input is not a failure, just no work to do
+bool SubitemUpdaterV2::updateProfileItems(const std::string& subid,
+                                          const std::vector<db::models::Profileitem>& profiles,
+                                          ProfileWriteStats* stats,
+                                          const std::atomic<bool>* cancelFlag) {
+    if (stats != nullptr) *stats = ProfileWriteStats{};
+
+    // Empty input is not a failure, just no work to do.
     if (profiles.empty()) {
         Logger::write("INFO: No profiles to update (empty input)", LogLevel::INFO);
         return true;
     }
 
-    // Phase 0: Pre-filter invalid proxies before insert
-    std::vector<db::models::Profileitem> validProfiles;
-    validProfiles.reserve(profiles.size());
-    for (const db::models::Profileitem& p : profiles) {
+    // Never start a transaction on top of a leftover one: a previous task that
+    // threw before COMMIT/ROLLBACK would otherwise have its half-written rows
+    // committed (or locked) by this call.
+    if (sqlite3_get_autocommit(db_) == 0) {
+        Logger::write("ERROR: updateProfileItems refused: an open transaction already exists",
+                      LogLevel::ERR);
+        if (stats != nullptr) stats->transactionFailed = true;
+        return false;
+    }
+
+    // Phase 0: pre-filter invalid proxies, keeping indices instead of copying
+    // whole Profileitem objects (100k × 36 strings would otherwise double the
+    // peak memory).
+    std::vector<std::size_t> validIndices;
+    validIndices.reserve(profiles.size());
+    for (std::size_t i = 0; i < profiles.size(); ++i) {
+        const db::models::Profileitem& p = profiles[i];
         if (isValidProxy(p)) {
-            validProfiles.push_back(p);
+            validIndices.push_back(i);
+        } else if (stats != nullptr) {
+            ++stats->invalid;
+            if (stats->invalidSamples.size() < 10) {
+                stats->invalidSamples.push_back(p.address + ":" + p.port);
+            }
         }
     }
-    int filteredCount = static_cast<int>(profiles.size() - validProfiles.size());
+    const int filteredCount = static_cast<int>(profiles.size() - validIndices.size());
     if (filteredCount > 0) {
-        Logger::write("FILTER: Removed " + std::to_string(filteredCount) + " invalid proxies before insert", LogLevel::REPORT);
+        Logger::write("FILTER: Removed " + std::to_string(filteredCount) +
+                          " invalid proxies before insert",
+                      LogLevel::REPORT);
     }
-    if (validProfiles.empty()) {
-        Logger::write("INFO: All profiles filtered out (no valid proxies to insert)", LogLevel::INFO);
+    if (validIndices.empty()) {
+        Logger::write("INFO: All profiles filtered out (no valid proxies to insert)",
+                      LogLevel::INFO);
         return true;
     }
 
-    sqlite3_exec(db_, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    int beginRc = sqlite3_exec(db_, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    if (beginRc != SQLITE_OK) {
+        Logger::write("ERROR: BEGIN TRANSACTION failed - " +
+                          std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
+        if (stats != nullptr) stats->transactionFailed = true;
+        return false;
+    }
+
     int inserted = 0;
 
-    // Dedup check: find existing record by lower(Address)+Port+ConfigType+lower(Id)+lower(Network)
-    const char* dedupSql = "SELECT IndexId FROM ProfileItem WHERE lower(Address)=lower(?) "
+    // Dedup check: find existing record by lower(Address)+Port+ConfigType+lower(Id)+lower(Network).
+    // Subid is selected only for statistics: the dedup key is intentionally global.
+    const char* dedupSql = "SELECT IndexId, Subid FROM ProfileItem WHERE lower(Address)=lower(?) "
                            "AND (Port IS NULL OR Port='' OR Port=?) "
                            "AND ConfigType=? "
                            "AND lower(Id)=lower(?) "
@@ -915,126 +949,192 @@ bool SubitemUpdaterV2::updateProfileItems(const std::string& subid, const std::v
                             "CertSha, EchForceQuery) "
                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
-    // Prepare statements once before loop for reuse
     const char* exSql = "INSERT INTO ProfileExItem (indexid, delay, speed, sort, message, consecutive_failures) "
                         "VALUES (?, ?, ?, ?, ?, ?)";
 
     sqlite3_stmt* checkStmt = nullptr;
     if (sqlite3_prepare_v2(db_, dedupSql, -1, &checkStmt, nullptr) != SQLITE_OK) {
-        Logger::write("ERROR: Dedup check prepare failed - " + std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
-        sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
+        Logger::write("ERROR: Dedup check prepare failed - " +
+                          std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        if (stats != nullptr) stats->transactionFailed = true;
         return false;
     }
 
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, insertSql, -1, &stmt, nullptr) != SQLITE_OK) {
-        Logger::write("ERROR: Insert prepare failed - " + std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
+        Logger::write("ERROR: Insert prepare failed - " +
+                          std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
         sqlite3_finalize(checkStmt);
-        sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        if (stats != nullptr) stats->transactionFailed = true;
         return false;
     }
 
     sqlite3_stmt* exStmt = nullptr;
     if (sqlite3_prepare_v2(db_, exSql, -1, &exStmt, nullptr) != SQLITE_OK) {
-        Logger::write("ERROR: ProfileExItem insert prepare failed - " + std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
+        Logger::write("ERROR: ProfileExItem insert prepare failed - " +
+                          std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
         sqlite3_finalize(checkStmt);
         sqlite3_finalize(stmt);
-        sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        if (stats != nullptr) stats->transactionFailed = true;
         return false;
     }
 
-    size_t count = 0;
-    for (const db::models::Profileitem& p : validProfiles) {
-        count++;
-        if (count % 100 == 0) {
-            Logger::write("Progress: " + std::to_string(count) + "/" + std::to_string(validProfiles.size()) + " profiles processed", LogLevel::REPORT);
+    bool cancelledInWrite = false;
+    try {
+        std::size_t count = 0;
+        for (const std::size_t idx : validIndices) {
+            if (cancelFlag != nullptr && (count % 16u) == 0u && cancelFlag->load()) {
+                cancelledInWrite = true;
+                break;
+            }
+            ++count;
+            const db::models::Profileitem& p = profiles[idx];
+            if (count % 100 == 0) {
+                Logger::write("Progress: " + std::to_string(count) + "/" +
+                                  std::to_string(validIndices.size()) +
+                                  " profiles processed",
+                              LogLevel::REPORT);
+            }
+
+            sqlite3_reset(checkStmt);
+            sqlite3_clear_bindings(checkStmt);
+            sqlite3_bind_text(checkStmt, 1, p.address.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(checkStmt, 2, p.port.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(checkStmt, 3, p.configtype.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(checkStmt, 4, p.id.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(checkStmt, 5, p.network.c_str(), -1, SQLITE_TRANSIENT);
+
+            const bool isDuplicate = (sqlite3_step(checkStmt) == SQLITE_ROW);
+            if (isDuplicate) {
+                const unsigned char* idRaw = sqlite3_column_text(checkStmt, 0);
+                const unsigned char* ownerRaw = sqlite3_column_text(checkStmt, 1);
+                const std::string existingId =
+                    idRaw != nullptr ? reinterpret_cast<const char*>(idRaw) : std::string();
+                const std::string owner =
+                    ownerRaw != nullptr ? reinterpret_cast<const char*>(ownerRaw) : std::string();
+                Logger::write("INFO: Skipping duplicate profile, keep existing IndexId: " + existingId,
+                              LogLevel::INFO);
+                if (stats != nullptr) {
+                    ++stats->duplicates;
+                    if (owner != subid) ++stats->duplicatesOtherSub;
+                }
+                continue;
+            }
+
+            sqlite3_reset(stmt);
+            sqlite3_clear_bindings(stmt);
+            sqlite3_bind_text(stmt, 1, p.indexid.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, p.configtype.c_str(), -1, SQLITE_TRANSIENT);
+            bindTextOrNull(stmt, 3, p.configversion);
+            sqlite3_bind_text(stmt, 4, p.address.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 5, p.port.c_str(), -1, SQLITE_TRANSIENT);
+            bindTextOrNull(stmt, 6, p.ports);
+            sqlite3_bind_text(stmt, 7, p.id.c_str(), -1, SQLITE_TRANSIENT);
+            bindTextOrNull(stmt, 8, p.alterid);
+            bindTextOrNull(stmt, 9, p.security);
+            bindTextOrNull(stmt, 10, p.network);
+            bindTextOrNull(stmt, 11, p.remarks);
+            bindTextOrNull(stmt, 12, p.headertype);
+            bindTextOrNull(stmt, 13, p.requesthost);
+            bindTextOrNull(stmt, 14, p.path);
+            bindTextOrNull(stmt, 15, p.streamsecurity);
+            bindTextOrNull(stmt, 16, p.allowinsecure);
+            bindTextOrNull(stmt, 17, p.subid);
+            bindTextOrNull(stmt, 18, p.issub);
+            bindTextOrNull(stmt, 19, p.flow);
+            bindTextOrNull(stmt, 20, p.sni);
+            bindTextOrNull(stmt, 21, p.alpn);
+            bindTextOrNull(stmt, 22, p.coretype);
+            bindTextOrNull(stmt, 23, p.presocksport);
+            bindTextOrNull(stmt, 24, p.fingerprint);
+            bindTextOrNull(stmt, 25, p.displaylog);
+            bindTextOrNull(stmt, 26, p.publickey);
+            bindTextOrNull(stmt, 27, p.shortid);
+            bindTextOrNull(stmt, 28, p.spiderx);
+            bindTextOrNull(stmt, 29, p.mldsa65verify);
+            bindTextOrNull(stmt, 30, p.echconfiglist);
+            bindTextOrNull(stmt, 31, p.extra);
+            bindTextOrNull(stmt, 32, p.muxenabled);
+            bindTextOrNull(stmt, 33, p.cert);
+            bindTextOrNull(stmt, 34, p.certsha);
+            bindTextOrNull(stmt, 35, p.echforcequery);
+
+            if (sqlite3_step(stmt) == SQLITE_DONE) {
+                ++inserted;
+                if (stats != nullptr) ++stats->inserted;
+
+                sqlite3_reset(exStmt);
+                sqlite3_clear_bindings(exStmt);
+                sqlite3_bind_text(exStmt, 1, p.indexid.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(exStmt, 2, "0", -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(exStmt, 3, "0", -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(exStmt, 4, "0", -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(exStmt, 5, "", -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int(exStmt, 6, 0);
+                sqlite3_step(exStmt);
+            } else {
+                if (stats != nullptr) ++stats->failed;
+                Logger::write("ERROR: Insert failed for " + p.indexid + " - " +
+                                  sqlite3_errmsg(db_),
+                              LogLevel::ERR);
+            }
         }
-
-        // Step 1: Check for existing duplicate
-        sqlite3_reset(checkStmt);
-        sqlite3_clear_bindings(checkStmt);
-        sqlite3_bind_text(checkStmt, 1, p.address.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(checkStmt, 2, p.port.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(checkStmt, 3, p.configtype.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(checkStmt, 4, p.id.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(checkStmt, 5, p.network.c_str(), -1, SQLITE_TRANSIENT);
-
-        bool isDuplicate = (sqlite3_step(checkStmt) == SQLITE_ROW);
-        if (isDuplicate) {
-            std::string existingId = reinterpret_cast<const char*>(sqlite3_column_text(checkStmt, 0));
-            Logger::write("INFO: Skipping duplicate profile, keep existing IndexId: " + existingId, LogLevel::INFO);
+    } catch (...) {
+        sqlite3_finalize(checkStmt);
+        sqlite3_finalize(stmt);
+        sqlite3_finalize(exStmt);
+        if (sqlite3_get_autocommit(db_) == 0) {
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
         }
-
-        if (isDuplicate) continue;
-
-        // Step 2: Insert new profile (not duplicate)
-        sqlite3_reset(stmt);
-        sqlite3_clear_bindings(stmt);
-
-        sqlite3_bind_text(stmt, 1, p.indexid.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, p.configtype.c_str(), -1, SQLITE_TRANSIENT);
-        bindTextOrNull(stmt, 3, p.configversion);
-        sqlite3_bind_text(stmt, 4, p.address.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 5, p.port.c_str(), -1, SQLITE_TRANSIENT);
-        bindTextOrNull(stmt, 6, p.ports);
-        sqlite3_bind_text(stmt, 7, p.id.c_str(), -1, SQLITE_TRANSIENT);
-        bindTextOrNull(stmt, 8, p.alterid);
-        bindTextOrNull(stmt, 9, p.security);
-        bindTextOrNull(stmt, 10, p.network);
-        bindTextOrNull(stmt, 11, p.remarks);
-        bindTextOrNull(stmt, 12, p.headertype);
-        bindTextOrNull(stmt, 13, p.requesthost);
-        bindTextOrNull(stmt, 14, p.path);
-        bindTextOrNull(stmt, 15, p.streamsecurity);
-        bindTextOrNull(stmt, 16, p.allowinsecure);
-        bindTextOrNull(stmt, 17, p.subid);
-        bindTextOrNull(stmt, 18, p.issub);
-        bindTextOrNull(stmt, 19, p.flow);
-        bindTextOrNull(stmt, 20, p.sni);
-        bindTextOrNull(stmt, 21, p.alpn);
-        bindTextOrNull(stmt, 22, p.coretype);
-        bindTextOrNull(stmt, 23, p.presocksport);
-        bindTextOrNull(stmt, 24, p.fingerprint);
-        bindTextOrNull(stmt, 25, p.displaylog);
-        bindTextOrNull(stmt, 26, p.publickey);
-        bindTextOrNull(stmt, 27, p.shortid);
-        bindTextOrNull(stmt, 28, p.spiderx);
-        bindTextOrNull(stmt, 29, p.mldsa65verify);
-        bindTextOrNull(stmt, 30, p.echconfiglist);
-        bindTextOrNull(stmt, 31, p.extra);
-        bindTextOrNull(stmt, 32, p.muxenabled);
-        bindTextOrNull(stmt, 33, p.cert);
-        bindTextOrNull(stmt, 34, p.certsha);
-        bindTextOrNull(stmt, 35, p.echforcequery);
-
-        if (sqlite3_step(stmt) == SQLITE_DONE) {
-            inserted++;
-
-            // Insert corresponding ProfileExItem with initial values
-            sqlite3_reset(exStmt);
-            sqlite3_clear_bindings(exStmt);
-            sqlite3_bind_text(exStmt, 1, p.indexid.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(exStmt, 2, "0", -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(exStmt, 3, "0", -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(exStmt, 4, "0", -1, SQLITE_TRANSIENT);
-            // Message carries only two kinds of info (test time / startup time);
-            // a freshly imported proxy has neither yet -> empty string.
-            sqlite3_bind_text(exStmt, 5, "", -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(exStmt, 6, 0);
-            sqlite3_step(exStmt);
-        } else {
-            Logger::write("ERROR: Insert failed for " + p.indexid + " - " + sqlite3_errmsg(db_), LogLevel::ERR);
-        }
+        if (stats != nullptr) stats->transactionFailed = true;
+        throw;
     }
 
     sqlite3_finalize(checkStmt);
     sqlite3_finalize(stmt);
     sqlite3_finalize(exStmt);
 
-    sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
-    Logger::write("Inserted " + std::to_string(inserted) + " new profiles, skipped duplicates", LogLevel::REPORT);
-    // Dedup skips are normal behavior, not failures
-    // As long as the transaction succeeded, return true
+    // Last cancellation check before COMMIT: a cancel that arrived while the
+    // loop was finishing must still roll back rather than commit.
+    if (cancelFlag != nullptr && cancelFlag->load()) {
+        cancelledInWrite = true;
+    }
+    if (cancelledInWrite) {
+        const int rollbackRc = sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        if (rollbackRc != SQLITE_OK) {
+            Logger::write("ERROR: ROLLBACK after cancel failed - " +
+                              std::string(sqlite3_errmsg(db_)),
+                          LogLevel::ERR);
+            if (stats != nullptr) stats->transactionFailed = true;
+        }
+        if (stats != nullptr) stats->cancelled = true;
+        Logger::write("INFO: updateProfileItems cancelled; transaction rolled back",
+                      LogLevel::INFO);
+        return false;
+    }
+
+    const int commitRc = sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr);
+    if (commitRc != SQLITE_OK) {
+        Logger::write("ERROR: COMMIT failed - " + std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
+        if (sqlite3_get_autocommit(db_) == 0) {
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        }
+        if (stats != nullptr) stats->transactionFailed = true;
+        return false;
+    }
+
+    if (stats != nullptr) stats->committed = true;
+    Logger::write("Inserted " + std::to_string(inserted) +
+                      " new profiles, skipped duplicates",
+                  LogLevel::REPORT);
+    // Dedup skips are normal behavior, not failures.
     return true;
 }
 

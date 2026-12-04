@@ -120,4 +120,32 @@ inline bool listRowCenterScreen(HWND list, int row, POINT* out) {
     return ok;
 }
 
+// Pick a row point that actually belongs to the list's top-level window.
+// listRowCenterScreen can land under the StandaloneFloatingWidget (shown by
+// default in the UI sandbox); wxMSW validates synthetic WM_MOUSEMOVE against
+// WindowFromPoint, so a point on another top-level window silently kills the
+// hover. Tries the centre plus a few offsets inside the row.
+inline bool pickListRowPoint(HWND list, int row, POINT* out) {
+    if (!list || !out) return false;
+    POINT centre{};
+    if (!listRowCenterScreen(list, row, &centre)) return false;
+    const HWND listRoot = ::GetAncestor(list, GA_ROOT);
+    const int dxs[] = {0, -80, -160, 80, 160, -240, 240};
+    const int dys[] = {0, -6, 6};
+    for (const int dy : dys) {
+        for (const int dx : dxs) {
+            POINT candidate{centre.x + dx, centre.y + dy};
+            const HWND under = ::WindowFromPoint(candidate);
+            if (under != nullptr &&
+                (under == list || ::IsChild(list, under)) &&
+                ::GetAncestor(under, GA_ROOT) == listRoot) {
+                *out = candidate;
+                return true;
+            }
+        }
+    }
+    *out = centre;
+    return true;
+}
+
 } // namespace uitest

@@ -25,6 +25,7 @@ const char* taskTypeToString(TaskType t) {
     case TaskType::AUTO_TASK:              return i18n::u8(i18n::StrId::TaskType_AutoTask);
     case TaskType::PROBE_POOL_MEMBERS:     return i18n::u8(i18n::StrId::TaskType_ProbePoolMembers);
     case TaskType::PROBE_MEMBER:           return i18n::u8(i18n::StrId::TaskType_ProbeMember);
+    case TaskType::IMPORT_PROXY_FILE:      return i18n::u8(i18n::StrId::TaskType_ImportProxyFile);
     }
     return i18n::u8(i18n::StrId::TaskType_Unknown);
 }

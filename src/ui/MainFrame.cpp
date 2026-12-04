@@ -40,6 +40,8 @@
 #include <wx/stdpaths.h>
 #include <wx/srchctrl.h>
 #include <wx/file.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <shellapi.h>
 #include <thread>
 #include <fstream>
@@ -51,6 +53,7 @@
 // -------------------------------------------------------------------
 enum {
     ID_MENU_IMPORT_SUB    = wxID_HIGHEST + 100,
+    ID_MENU_IMPORT_PROXY_FILE = wxID_HIGHEST + 115,
     ID_MENU_SYNC_DB       = wxID_HIGHEST + 101,
     ID_MENU_CLOUD_PULL   = wxID_HIGHEST + 191,
     ID_MENU_CLOUD_PUSH   = wxID_HIGHEST + 192,
@@ -101,6 +104,7 @@ wxBEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_SHOW(MainFrame::onFirstShow)
     // Menu
     EVT_MENU(ID_MENU_IMPORT_SUB,  MainFrame::onMenuImportSub)
+    EVT_MENU(ID_MENU_IMPORT_PROXY_FILE, MainFrame::onMenuImportProxyFile)
     EVT_MENU(ID_MENU_SYNC_DB,     MainFrame::onMenuSyncDb)
 EVT_MENU(ID_MENU_CLOUD_PULL, MainFrame::onMenuCloudPullSubs)
 EVT_MENU(ID_MENU_CLOUD_PUSH, MainFrame::onMenuCloudPush)
@@ -367,11 +371,6 @@ MainFrame::MainFrame(const config::AppConfig& cfg, sqlite3* db)
 Bind(wxEVT_SUBSCRIPTION_REFRESH, [this](SubscriptionRefreshEvent&) {
     if (proxyPanel_ && controller_) {
         controller_->loadProxiesAsync("", this);
-    }
-    if (statusTextProtected_.exchange(false)) {
-        rewriteRefreshStatusText();
-    } else {
-        setStatusText(0, "Refresh: loaded all proxies");
     }
     if (statusTextProtected_.exchange(false)) {
         rewriteRefreshStatusText();
@@ -809,6 +808,8 @@ void MainFrame::initMenuBar() {
 
     wxMenu* fileMenu = new wxMenu;
     fileMenu->Append(ID_MENU_IMPORT_SUB,  i18n::wx(i18n::StrId::MainFrame_Menu_ImportSub));
+    fileMenu->Append(ID_MENU_IMPORT_PROXY_FILE,
+                     i18n::wx(i18n::StrId::MainFrame_Menu_ImportProxyFile));
     fileMenu->Append(ID_MENU_UPDATE_ALL,  i18n::wx(i18n::StrId::MainFrame_Menu_UpdateAll));
     fileMenu->Append(ID_MENU_SYNC_DB,     i18n::wx(i18n::StrId::MainFrame_Menu_SyncDb));
     fileMenu->Append(ID_MENU_CLOUD_PULL, i18n::wx(i18n::StrId::MainFrame_Menu_CloudPull));
@@ -1251,13 +1252,43 @@ void MainFrame::onIconize(wxIconizeEvent& event) {
 }
 
 void MainFrame::onMenuImportSub(wxCommandEvent&) {
+    if (controller_ && controller_->isBusy()) {
+        wxMessageBox(i18n::wx(i18n::StrId::Subscription_Message_QueueBusySave),
+                     i18n::wx(i18n::StrId::Subscription_Dialog_TaskInProgress),
+                     wxOK | wxICON_WARNING);
+        return;
+    }
     wxTextEntryDialog dlg(this, "Enter subscription URL:", "Import Subscription", "");
+
     if (dlg.ShowModal() == wxID_OK) {
         wxString url = dlg.GetValue();
         if (!url.empty()) {
             controller_->importSubscription(url.ToStdString(), this);
         }
     }
+}
+
+void MainFrame::onMenuImportProxyFile(wxCommandEvent&) {
+    if (!controller_) return;
+    const std::string subId = subPanel_ ? subPanel_->getSelectedSubId() : std::string();
+    if (subId.empty()) {
+        wxMessageBox(i18n::wx(i18n::StrId::ImportProxy_Message_NoSubscription),
+                     i18n::wx(i18n::StrId::ImportProxy_Dialog_Title),
+                     wxOK | wxICON_INFORMATION);
+        return;
+    }
+
+    static wxString lastImportDir;
+    wxFileDialog dlg(this, i18n::wx(i18n::StrId::ImportProxy_Dialog_Title),
+                     lastImportDir, "",
+                     i18n::wx(i18n::StrId::ImportProxy_FileDialog_Wildcard),
+                     wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (dlg.ShowModal() != wxID_OK) return;
+    const wxString path = dlg.GetPath();
+    if (path.empty()) return;
+    lastImportDir = wxFileName(path).GetPath();
+    controller_->importProxiesFromFileAsync(
+        std::filesystem::path(path.ToStdWstring()), subId, this);
 }
 
 void MainFrame::onMenuSyncDb(wxCommandEvent&) {
@@ -1919,7 +1950,11 @@ void MainFrame::onStatusUpdate(StatusUpdateEvent& event) {
         Logger::write("Unknown refresh command: " + text, LogLevel::WARN);
         return;
     }
-    // Chinese status messages etc.: keep original behaviour
+    // Explicit status message (e.g. the import summary): take over the
+    // refresh-protection slot so an async list reload writes THIS text back
+    // instead of replacing it with "Loaded subscription"/"数据已更新".
+    statusTextPending_ = text;
+    statusTextProtected_ = true;
     setStatusText(0, wxString::FromUTF8(text));
 }
 

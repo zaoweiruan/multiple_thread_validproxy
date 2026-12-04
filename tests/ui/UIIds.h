@@ -107,6 +107,7 @@ inline const wchar_t* const MenuHelpCaption     = L"帮助";   // bar: "&帮助"
 // Leaf items. readNativeMenu() splits on the first '\t', so the accelerator
 // ("Ctrl+F" etc.) is stored separately in MenuEntry::accelerator.
 inline const wchar_t* const MenuImportSubItem    = L"导入订阅链接…";   // 6100 [Ctrl+I]
+inline const wchar_t* const MenuImportProxyFileItem = L"从文件导入代理…"; // 6115
 inline const wchar_t* const MenuUpdateAllItem    = L"更新全部订阅";     // 6103 [Ctrl+U]
 inline const wchar_t* const MenuSyncDbItem       = L"同步数据库…";     // 6101
 inline const wchar_t* const MenuExitItem         = L"退出";            // 6102 [Alt+X]

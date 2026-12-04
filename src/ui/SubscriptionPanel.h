@@ -41,6 +41,7 @@ private:
     void onUpdateSubscription(wxCommandEvent& event);
     void onTestSubscription(wxCommandEvent& event);
     void onImportSubscription(wxCommandEvent& event);
+    void onImportProxyFile(wxCommandEvent& event);
     void onColumnHeaderClick(wxDataViewEvent& event);
     // Resolve a model column index (as returned by wxDataViewEvent::GetColumn)
     // to the actual wxDataViewColumn*, scanning visual positions.  See

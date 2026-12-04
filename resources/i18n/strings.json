@@ -40,6 +40,11 @@
       "en": "Import Subscription URL…\tCtrl+I"
     },
     {
+      "id": "MainFrame.Menu.ImportProxyFile",
+      "zh": "从文件导入代理…",
+      "en": "Import Proxies from File…"
+    },
+    {
       "id": "MainFrame.Menu.UpdateAll",
       "zh": "更新全部订阅\tCtrl+U",
       "en": "Update All Subscriptions\tCtrl+U"
@@ -700,6 +705,11 @@
       "id": "Subscription.Menu.Add",
       "zh": "添加订阅",
       "en": "Add Subscription"
+    },
+    {
+      "id": "Subscription.Menu.ImportProxyFile",
+      "zh": "从文件导入代理…",
+      "en": "Import Proxies from File…"
     },
     {
       "id": "Subscription.Message.QueueBusySave",
@@ -2792,9 +2802,44 @@
       "en": "Probe a single pool member (PROBE_MEMBER)"
     },
     {
+      "id": "TaskType.ImportProxyFile",
+      "zh": "导入代理文件 (IMPORT_PROXY_FILE)",
+      "en": "Import proxies from file (IMPORT_PROXY_FILE)"
+    },
+    {
       "id": "TaskType.Unknown",
       "zh": "未知任务 (UNKNOWN)",
       "en": "Unknown task (UNKNOWN)"
+    },
+    {
+      "id": "ImportProxy.Dialog.Title",
+      "zh": "从文件导入代理",
+      "en": "Import Proxies from File"
+    },
+    {
+      "id": "ImportProxy.Message.NoSubscription",
+      "zh": "请先选择一个订阅。",
+      "en": "Select a subscription first."
+    },
+    {
+      "id": "ImportProxy.Message.SubscriptionMissing",
+      "zh": "所选订阅不存在，请刷新后重试。",
+      "en": "The selected subscription no longer exists. Refresh and try again."
+    },
+    {
+      "id": "ImportProxy.Status.Imported",
+      "zh": "导入完成：新增 {}，重复跳过 {}（其中 {} 已属于其他订阅），无效 {}，失败 {}",
+      "en": "Import finished: {} added, {} duplicates skipped ({} in other subscriptions), {} invalid, {} failed"
+    },
+    {
+      "id": "ImportProxy.Status.Failed",
+      "zh": "代理导入失败：{}",
+      "en": "Proxy import failed: {}"
+    },
+    {
+      "id": "ImportProxy.FileDialog.Wildcard",
+      "zh": "文本/订阅文件 (*.txt;*.list)|*.txt;*.list|所有文件 (*.*)|*.*",
+      "en": "Text/subscription files (*.txt;*.list)|*.txt;*.list|All files (*.*)|*.*"
     },
     {
       "id": "CloudSync.SubscriptionsJsonValidJSON",

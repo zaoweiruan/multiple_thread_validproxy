@@ -80,6 +80,7 @@ private:
     void onClose(wxCloseEvent& event);
     void onIconize(wxIconizeEvent& event);
     void onMenuImportSub(wxCommandEvent& event);
+    void onMenuImportProxyFile(wxCommandEvent& event);
     void onMenuSyncDb(wxCommandEvent& event);
     void onMenuCloudPullSubs(wxCommandEvent& event);
     void onMenuCloudPush(wxCommandEvent& event);

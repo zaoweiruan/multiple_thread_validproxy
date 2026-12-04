@@ -39,6 +39,13 @@ struct TaskContext {
     // as FAILED instead of the flag-heuristic COMPLETED (2026-12-01).
     bool hasOutcome = false;
     TaskStatus outcome = TaskStatus::COMPLETED;
+
+    // Set by a task body once it has crossed an irreversible commit point
+    // (e.g. the import write transaction committed). The worker must then keep
+    // the terminal status at COMPLETED even if a cancel was requested while the
+    // commit was in flight: reporting CANCELLED while the rows are on disk is a
+    // lie. Default false; no existing task changes behaviour.
+    bool committed = false;
     // Accumulate another task's stats field-by-field (a container task sums its
     // children's counters across multiple calls).
     void addStats(const task::TaskStats& s) {
@@ -46,6 +53,7 @@ struct TaskContext {
         stats.success += s.success;
         stats.failed += s.failed;
         stats.skipped += s.skipped;
+        stats.skippedOtherSub += s.skippedOtherSub;
         stats.failures.insert(stats.failures.end(),
                               s.failures.begin(), s.failures.end());
     }
@@ -248,7 +256,11 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> busy_{false};
     std::atomic<bool> cancelRequested_{false};
-    std::atomic<bool>* currentCancelFlag_ = nullptr;
+    // Atomic pointer: the worker stores it without the lock, cancelCurrent()
+    // reads it without the lock. The pointee is the worker's stack-local
+    // atomic and is valid for the whole task run; it is cleared before the
+    // worker loops so a later cancelCurrent() can never touch a dead stack.
+    std::atomic<std::atomic<bool>*> currentCancelFlag_{nullptr};
 
     TaskHandle current_;
     // Monitoring rows bound to current_ (auto-task steps); never queued,

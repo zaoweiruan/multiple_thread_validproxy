@@ -213,7 +213,7 @@ bool isRowSelected(HWND hList, int row) {
 // block the test; selection is polled and the click retried.
 void clickRow(HWND hList, int row) {
     POINT pt{};
-    if (!listRowCenterScreen(hList, row, &pt)) return;
+    if (!pickListRowPoint(hList, row, &pt)) return;
     ::SetCursorPos(pt.x, pt.y);
     ::Sleep(60);
     POINT cl = pt;
@@ -251,7 +251,7 @@ HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title
             clickRow(hList, row);
         }
         POINT pt{};
-        if (listRowCenterScreen(hList, row, &pt)) {
+        if (pickListRowPoint(hList, row, &pt)) {
             ::SetCursorPos(pt.x, pt.y);
             ::Sleep(60);
             POINT cl = pt;
@@ -647,7 +647,7 @@ TEST_CASE("Report popup needs a selected row and a 2 s dwell", "[autotaskreport]
     const std::wstring title = toWide(std::string(u8"任务报告 ") + parentId);
 
     POINT pt{};
-    REQUIRE(listRowCenterScreen(hList, row, &pt));
+    REQUIRE(pickListRowPoint(hList, row, &pt));
     const auto hoverOnce = [&pt, hList]() {
         ::SetCursorPos(pt.x, pt.y);
         ::Sleep(60);

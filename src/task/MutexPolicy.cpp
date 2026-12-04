@@ -22,6 +22,7 @@ bool isWorkerTask(TaskType t) {
         case TaskType::AUTO_TASK:
         case TaskType::PROBE_POOL_MEMBERS:
         case TaskType::PROBE_MEMBER:
+        case TaskType::IMPORT_PROXY_FILE:
             return true;
         default:
             return false;

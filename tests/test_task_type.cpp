@@ -30,6 +30,7 @@ const task::TaskType kAllTypes[] = {
     task::TaskType::AUTO_TASK,
     task::TaskType::PROBE_POOL_MEMBERS,
     task::TaskType::PROBE_MEMBER,
+    task::TaskType::IMPORT_PROXY_FILE,
 };
 
 // Enum-name strings must match the enumerator spellings in task/TaskType.h.
@@ -55,6 +56,7 @@ const char* enumName(task::TaskType t) {
     case task::TaskType::AUTO_TASK: return "AUTO_TASK";
     case task::TaskType::PROBE_POOL_MEMBERS: return "PROBE_POOL_MEMBERS";
     case task::TaskType::PROBE_MEMBER: return "PROBE_MEMBER";
+    case task::TaskType::IMPORT_PROXY_FILE: return "IMPORT_PROXY_FILE";
     }
     return "";
 }

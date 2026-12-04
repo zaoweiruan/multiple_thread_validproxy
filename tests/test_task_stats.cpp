@@ -23,6 +23,21 @@ TEST_F(TaskStatsTest, AccumulatesFields) {
     EXPECT_EQ(ctx.stats.skipped, 1);
 }
 
+TEST_F(TaskStatsTest, AccumulatesSkippedOtherSubscription) {
+    task::TaskStats first;
+    first.total = 3;
+    first.skipped = 2;
+    first.skippedOtherSub = 1;
+    task::TaskStats second;
+    second.total = 2;
+    second.skipped = 1;
+    second.skippedOtherSub = 1;
+    ctx.addStats(first);
+    ctx.addStats(second);
+    EXPECT_EQ(ctx.stats.skipped, 3);
+    EXPECT_EQ(ctx.stats.skippedOtherSub, 2);
+}
+
 TEST_F(TaskStatsTest, DefaultsToZero) {
     // 默认构造：全 0。
     EXPECT_EQ(ctx.stats.total, 0);

@@ -27,6 +27,22 @@ class NetworkMonitor;
 
 namespace update {
 
+// Optional counters for updateProfileItems (2026-12-02 file import). A caller
+// passing nullptr keeps the historical behaviour. `committed` only becomes true
+// when COMMIT returned SQLITE_OK; `cancelled` means the transaction was rolled
+// back because the caller's cancel flag fired.
+struct ProfileWriteStats {
+    int inserted = 0;
+    int duplicates = 0;
+    int duplicatesOtherSub = 0;
+    int invalid = 0;
+    int failed = 0;
+    bool cancelled = false;
+    bool committed = false;
+    bool transactionFailed = false;
+    std::vector<std::string> invalidSamples;
+};
+
 class SubitemUpdaterV2 {
 public:
     SubitemUpdaterV2(sqlite3* db,
@@ -85,6 +101,15 @@ public:
     // Import single URL directly
     bool importSingleUrl(const std::string& url);
 
+    // Bulk-write parsed profiles (dedup by Address/Port/ConfigType/Id/Network).
+    // stats: optional counters (nullptr = historical behaviour).
+    // cancelFlag: optional; checked every 16 rows and before COMMIT; a hit
+    // rolls the whole transaction back and returns false with stats->cancelled.
+    bool updateProfileItems(const std::string& subid,
+                            const std::vector<db::models::Profileitem>& profiles,
+                            ProfileWriteStats* stats = nullptr,
+                            const std::atomic<bool>* cancelFlag = nullptr);
+
 private:
     enum class UpdateMethod {
         Accelerator,
@@ -130,7 +155,6 @@ private:
     bool execSqlBind(const std::string& sql, const std::string& first, const std::string& second);
     
     std::vector<db::models::Profileitem> parseSubscription(const std::string& content, const std::string& subid);
-    bool updateProfileItems(const std::string& subid, const std::vector<db::models::Profileitem>& profiles);
     
     std::pair<int, int> getProxyPorts(const std::string& targetUrl = "");
     void releaseProxyPorts();
