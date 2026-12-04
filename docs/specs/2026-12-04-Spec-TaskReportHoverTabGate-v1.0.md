@@ -94,8 +94,11 @@
 | `UI_AUTOTASKREPORT`（dwell 用例） | 连续 2 次通过；新增切页断言 |
 | 完整 UI | **18/18 passed** |
 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（239.14 s） |
-| 非 UI | 不受影响；见交付记录 |
-| Release | 重新构建/打包（见交付记录） |
+| 非 UI | **71/71 passed**（123.74 s，最终代码） |
+| Release | `validproxy.exe` 31,510,161 B `F5EBDD7F…6A65`；`validproxy-cli.exe` 10,023,106 B `AC329AE0…E0D6`；`package-win7-release.ps1` EXIT 0 |
+| Release 冒烟 | 悬停/自动任务报告 2/2；服务/解析/菜单 3/3（均通过） |
+
+版本：`v1.6.3-17-g30c1040-dirty`（`Git commit: 30c1040`；`-dirty` 仅因既有的未提交 `bin/config.json`）。
 
 新增/修改的 UI 断言：
 

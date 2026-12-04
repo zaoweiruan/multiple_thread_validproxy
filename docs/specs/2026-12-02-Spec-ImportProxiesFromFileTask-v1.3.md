@@ -528,23 +528,23 @@ if (controller_->isBusy()) {
 |------|------|------|
 | Debug 构建 | `cmake --preset debug` + `cmake --build --preset debug --parallel 6` | EXIT 0 |
 | 定向单测 | `ctest -R "TaskQueueTest|MutexPolicyTest|TaskTypeLabelTest|TaskStatsTest|TaskReportServiceTest|TaskCancelResetGuard|ProxyFileImportServiceTest"` | 7/7 passed |
-| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（109.53 s，最终 `86d6df4`） |
+| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（123.74 s，最终 `30c1040`） |
 | UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（`UI_FLOATINGWIDGET` 既有 Disabled） |
-| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（221.09 s） |
+| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（239.14 s，最终 `30c1040`） |
 | Release 构建 | `cmake --preset release` + `cmake --build --preset release --parallel 6` | EXIT 0 |
 | Release 打包校验 | `scripts/package-win7-release.ps1` | EXIT 0；两个全静态 EXE，无 MinGW/wx 运行时 DLL，无需 zip |
-| Release 冒烟 | `ctest --test-dir build-msvcrt-win32-release -R "ProxyFileImportServiceTest|SubscriptionParserTest|UI_MENUACTION"` | 3/3 passed（14.41 s；最终 `86d6df4` 构建） |
+| Release 冒烟 | 服务/解析/菜单 + 悬停/自动任务报告 | 3/3（15.54 s）+ 2/2（73.80 s），最终 `30c1040` 构建 |
 
 Release 产物（`bin/`，未发布）：
 
 | 文件 | 大小 | sha256 |
 |------|------|--------|
-| `validproxy.exe` | 31,508,141 B | `68F8E952AB92663E9EFAFC9ED6B63D748293DCC3C4F2B33440A1C1DECB06D42E` |
-| `validproxy-cli.exe` | 10,023,106 B | `30C964935ABA56F232E52E0C411BD6F5B4DE003D3392AC988F9E089E8EC555BC` |
+| `validproxy.exe` | 31,510,161 B | `F5EBDD7FF5ACA4F4898C0CE4DDD55BA9A92750E003C8E7F25C8FCFBE129A6A65` |
+| `validproxy-cli.exe` | 10,023,106 B | `AC329AE0D8492E5BCE7D1B52A4D58AF6B8020541454E36EC39B71DAE8D14E0D6` |
 
-版本自报：`v1.6.3-15-g86d6df4-dirty`，`Git commit: 86d6df4`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
+版本自报：`v1.6.3-17-g30c1040-dirty`，`Git commit: 30c1040`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
 
-> 说明：上表为 2026-12-04 最终 Release；此前 `581d58e` 构建已被 `86d6df4`（`//` 元数据/base64 解析修复，见 `docs/bugfix/2026-12-04-Bugfix-SubscriptionParser-MetadataComments-v1.0.md`）取代。
+> 说明：上表为 2026-12-04 最终 Release；此前 `581d58e`（功能）、`86d6df4`（`//` 元数据/base64 解析修复）构建已被 `30c1040`（任务报告浮层任务页门禁）取代。
 
 ### 9.3 未验证项
 
