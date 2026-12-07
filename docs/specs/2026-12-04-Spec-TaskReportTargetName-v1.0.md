@@ -71,4 +71,4 @@ taskReportService_.publish(h, s, um, targetName);
 - 测试：
   - `TaskReportServiceTest.FormatReportUsesSubscriptionNameForTarget`（有名称 → `target:`，无 `targetId:`）；
   - `TaskReportServiceTest.FormatReportFallsBackToTargetId`（无名称 → `targetId:`）。
-- 验证：`TaskReportServiceTest` **21/21**；非 UI **71/71**（122.01 s）；UI **18/18**；`scripts/build-and-test.bat` **EXIT 0**（255.87 s）；Release `validproxy.exe` 31,508,257 B `0B3D8A89…A6CF`、`validproxy-cli.exe` 10,025,750 B `2BCC1DE1…E9AE`（`v1.6.3-27-g2a64158-dirty`，未发布）。
+- 验证：`TaskReportServiceTest` **21/21**；非 UI **71/71**（122.01 s）；UI **18/18**；`scripts/build-and-test.bat` **EXIT 0**（246.20 s）；Release `validproxy.exe` 31,508,769 B `4ADD1EEC…0426`、`validproxy-cli.exe` 10,025,750 B `094CA4FB…E5EF`（`v1.6.3-29-gdd51902-dirty`，未发布）。
