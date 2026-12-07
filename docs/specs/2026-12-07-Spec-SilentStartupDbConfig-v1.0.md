@@ -80,6 +80,6 @@
 |------|------|
 | Debug 构建 | EXIT 0 |
 | `UI_MAINWINDOW` / `UI_MENUACTION` / `UI_POPUPGUARD` | 3/3 passed |
-| 完整 UI / `build-and-test.bat` | **18/18 passed；EXIT 0**（242.53 s） |
-| Release 构建/打包 | EXIT 0；`validproxy.exe` 31,505,125 B `BF2B5A4B…E245`，`validproxy-cli.exe` 10,023,130 B `4EB03DAF…FB06`（`v1.6.3-23-g1251630-dirty`，未发布） |
+| 完整 UI / `build-and-test.bat` | **18/18 passed；EXIT 0**（307.40 s） |
+| Release 构建/打包 | EXIT 0；`validproxy.exe` 31,506,013 B `E76A2346…2CC0`，`validproxy-cli.exe` 10,023,130 B `674D4311…0E06`（`v1.6.3-25-ge491821-dirty`，未发布） |
 | 手工：临时配置指向不存在 DB 后启动 | 无确认框；日志 `database bootstrap: created … (probe=3)`，应用正常进入主界面；随后 fresh-db 云同步 `新增 2`。测试产生的 `bin/ui-test.db` 与临时配置已删除，`bin/config.json` 未改动 |

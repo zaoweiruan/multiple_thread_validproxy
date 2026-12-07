@@ -528,21 +528,21 @@ if (controller_->isBusy()) {
 |------|------|------|
 | Debug 构建 | `cmake --preset debug` + `cmake --build --preset debug --parallel 6` | EXIT 0 |
 | 定向单测 | `ctest -R "TaskQueueTest|MutexPolicyTest|TaskTypeLabelTest|TaskStatsTest|TaskReportServiceTest|TaskCancelResetGuard|ProxyFileImportServiceTest"` | 7/7 passed |
-| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（122.01 s，最终 `1251630`） |
+| 非 UI 全量 | `ctest -E "UI_"` | **71/71 passed**（122.01 s，最终 `e491821`） |
 | UI 全量 | `ctest -R "^UI_"` | **18/18 passed**（`UI_FLOATINGWIDGET` 既有 Disabled） |
-| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（242.53 s，最终 `1251630`） |
+| UI 门禁脚本 | `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（307.40 s，最终 `e491821`） |
 | Release 构建 | `cmake --preset release` + `cmake --build --preset release --parallel 6` | EXIT 0 |
 | Release 打包校验 | `scripts/package-win7-release.ps1` | EXIT 0；两个全静态 EXE，无 MinGW/wx 运行时 DLL，无需 zip |
-| Release 冒烟 | 服务/解析/菜单 + 悬停/自动任务报告 | 3/3（15.54 s）+ 2/2（73.80 s），最终 `1251630` 构建 |
+| Release 冒烟 | 服务/解析/菜单 + 悬停/自动任务报告 | 3/3（15.54 s）+ 2/2（73.80 s），最终 `e491821` 构建 |
 
 Release 产物（`bin/`，未发布）：
 
 | 文件 | 大小 | sha256 |
 |------|------|--------|
-| `validproxy.exe` | 31,505,125 B | `BF2B5A4BC64180B6464A8F28E2BFA51A1B1E72FCFFC4C89D4E23D8AC6DE9E245` |
-| `validproxy-cli.exe` | 10,023,130 B | `4EB03DAFD25AA86FB0F597406FE59BD153062FC10671DC0843D81E628A79FB06` |
+| `validproxy.exe` | 31,506,013 B | `E76A2346B9BF3C3144F644C853139545390CC5C3A0DD7E29D2D96AD129E32CC0` |
+| `validproxy-cli.exe` | 10,023,130 B | `674D43115B8BD072C741124F2A102F6F55079FA9C6C89684CA38563E9B9D0E06` |
 
-版本自报：`v1.6.3-23-g1251630-dirty`，`Git commit: 1251630`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
+版本自报：`v1.6.3-25-ge491821-dirty`，`Git commit: e491821`，`Runtime ABI: msvcrt`。`-dirty` 仅因工作区存在**既有的** `bin/config.json` 运行时改动（未纳入提交）。
 
 > 说明：上表为 2026-12-04 最终 Release；此前 `581d58e`（功能）、`86d6df4`（`//` 元数据/base64 解析修复）构建已被 `1f9c16f`（任务报告显示订阅名称）取代（`30c1040` 为浮层任务页门禁）。
 
