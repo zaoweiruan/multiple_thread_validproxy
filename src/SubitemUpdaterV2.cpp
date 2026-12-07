@@ -256,6 +256,8 @@ bool SubitemUpdaterV2::run(task::TaskStats* stats, std::string* updateMethods) {
     int successCount = 0;
     int skippedCount = 0;
     int attemptedCount = 0;
+    int parsedProfiles = 0;
+    int insertedProfiles = 0;
     std::vector<std::tuple<std::string, std::string, std::string>> failedSubs;
     int phaseIndex = 0;
     int phaseCount = static_cast<int>(methods.size());
@@ -336,7 +338,10 @@ bool SubitemUpdaterV2::run(task::TaskStats* stats, std::string* updateMethods) {
                 Logger::write("INFO: " + methodLabel + " connection successful", LogLevel::INFO);
                 std::vector<db::models::Profileitem> profiles = parseSubscription(content, subId);
                 if (!profiles.empty()) {
-                    updateProfileItems(subId, profiles);
+                    ProfileWriteStats writeStats;
+                    updateProfileItems(subId, profiles, &writeStats);
+                    parsedProfiles += writeStats.parsed;
+                    insertedProfiles += writeStats.inserted;
                     successCount++;
                     phaseSuccess++;
                     setUpdateStepStatus(subId, UpdateStepStatus::SUCCESS);
@@ -450,6 +455,8 @@ bool SubitemUpdaterV2::run(task::TaskStats* stats, std::string* updateMethods) {
         stats->success = successCount;
         stats->skipped = skippedCount;
         stats->failed = failedCount;
+        stats->profilesParsed = parsedProfiles;
+        stats->profilesInserted = insertedProfiles;
         // Identities of failed subscriptions for the report (2026-11-26): the
         // final breakdown already marks every genuinely failed row FAILED
         // (retry-then-success rows are SUCCESS, skipped rows are SKIPPED).
@@ -546,6 +553,8 @@ bool SubitemUpdaterV2::runSingle(const std::string& subId, task::TaskStats* stat
             stats->success = 0;
             stats->failed = 0;
             stats->skipped = 1;
+            stats->profilesParsed = 0;
+            stats->profilesInserted = 0;
             stats->failures.clear();
         }
         return true;
@@ -559,7 +568,8 @@ bool SubitemUpdaterV2::runSingle(const std::string& subId, task::TaskStats* stat
         Logger::write("[SubitemUpdaterV2] network disconnected — aborting single update: " + subId, LogLevel::WARN);
         return false;
     }
-    bool result = updateWithMethods(sub.url, sub.id, methods);
+    ProfileWriteStats writeStats;
+    bool result = updateWithMethods(sub.url, sub.id, methods, &writeStats);
 
     if (result) {
         std::string newTime = getCurrentTimestamp();
@@ -582,6 +592,8 @@ bool SubitemUpdaterV2::runSingle(const std::string& subId, task::TaskStats* stat
         stats->success = result ? 1 : 0;
         stats->failed = result ? 0 : 1;
         stats->skipped = 0;
+        stats->profilesParsed = writeStats.parsed;
+        stats->profilesInserted = writeStats.inserted;
         stats->failures.clear();
         if (!result) {
             task::TaskFailure failure;
@@ -746,7 +758,8 @@ std::optional<db::models::Subitem> SubitemUpdaterV2::getSubscription(const std::
 }
 
 bool SubitemUpdaterV2::updateWithMethods(const std::string& subUrl, const std::string& subId,
-                                          const std::vector<UpdateMethod>& methods) {
+                                          const std::vector<UpdateMethod>& methods,
+                                          ProfileWriteStats* writeStats) {
     // Read the remark once: it carries the "404-" marker that has to be added or
     // removed when this single-subscription update concludes.
     std::string subRemarks;
@@ -784,7 +797,10 @@ bool SubitemUpdaterV2::updateWithMethods(const std::string& subUrl, const std::s
             std::vector<db::models::Profileitem> profiles = parseSubscription(content, subId);
             if (!profiles.empty()) {
                 clearSourceGoneMarker(subId, subRemarks);
-                return updateProfileItems(subId, profiles);
+                ProfileWriteStats ws;
+                const bool ok = updateProfileItems(subId, profiles, &ws);
+                if (writeStats != nullptr) *writeStats = ws;
+                return ok;
             }
             // Same rationale as processSub(): a 404 body is non-empty, so without
             // this branch a dead upstream is indistinguishable from a parse bug and
@@ -875,7 +891,10 @@ bool SubitemUpdaterV2::updateProfileItems(const std::string& subid,
                                           const std::vector<db::models::Profileitem>& profiles,
                                           ProfileWriteStats* stats,
                                           const std::atomic<bool>* cancelFlag) {
-    if (stats != nullptr) *stats = ProfileWriteStats{};
+    if (stats != nullptr) {
+        *stats = ProfileWriteStats{};
+        stats->parsed = static_cast<int>(profiles.size());
+    }
 
     // Empty input is not a failure, just no work to do.
     if (profiles.empty()) {

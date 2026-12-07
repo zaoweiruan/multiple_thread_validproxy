@@ -54,6 +54,8 @@ struct TaskContext {
         stats.failed += s.failed;
         stats.skipped += s.skipped;
         stats.skippedOtherSub += s.skippedOtherSub;
+        stats.profilesParsed += s.profilesParsed;
+        stats.profilesInserted += s.profilesInserted;
         stats.failures.insert(stats.failures.end(),
                               s.failures.begin(), s.failures.end());
     }

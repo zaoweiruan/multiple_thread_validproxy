@@ -32,6 +32,7 @@ namespace update {
 // when COMMIT returned SQLITE_OK; `cancelled` means the transaction was rolled
 // back because the caller's cancel flag fired.
 struct ProfileWriteStats {
+    int parsed = 0;            // input profiles.size()
     int inserted = 0;
     int duplicates = 0;
     int duplicatesOtherSub = 0;
@@ -128,7 +129,8 @@ private:
     // that is GONE (404) apart from a body that was fetched but could not be parsed.
     std::string fetchUrlViaAccelerator(const std::string& url, long* httpStatus = nullptr);
     bool updateWithMethods(const std::string& subUrl, const std::string& subId,
-                           const std::vector<UpdateMethod>& methods);
+                           const std::vector<UpdateMethod>& methods,
+                           ProfileWriteStats* writeStats = nullptr);
     std::string fetchUrl(const std::string& url, long* httpStatus = nullptr);
     
     std::optional<db::models::Subitem> getSubscription(const std::string& subId);

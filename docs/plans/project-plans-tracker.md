@@ -18,6 +18,7 @@ updated: 2026-12-04
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
 | 2026-12-07 | bugfix | docs/bugfix/2026-12-07-Bugfix-ReportPopupRefreshClose-v1.0.md | **主界面 1 s 刷新关闭报告浮层** — 同进程的 popup/悬浮窗被前台看门狗误判为其他应用；修复=前台按进程判断 + WindowFromPoint 覆盖探测（排除浮层自身），headless 无前台时走探测；新增 2.5 s 刷新保持断言；验证=悬停/自动 3 连跑、UI 18/18、build-and-test EXIT 0（307.40 s） |
+| 2026-12-07 | impl | docs/specs/2026-12-07-Spec-UpdateReportProxyTotals-v1.0.md | **订阅更新报告新增代理计数** — `TaskStats.profilesParsed/profilesInserted` + `ProfileWriteStats.parsed`；`run/runSingle` 成功分支累计；报告输出 `parsedProxies/insertedProxies`；单测见交付记录 |
 | 2026-12-07 | impl | docs/specs/2026-12-07-Spec-SilentStartupDbConfig-v1.0.md | **启动空库/配置下载静默自动** — 删除建库/重建/恢复确认与成功框；云端 pull 仅状态栏+日志，push 保留确认；验证=Debug 0、UI_MAINWINDOW/UI_MENUACTION/UI_POPUPGUARD 3/3；UI/Release 见交付记录 |
 | 2026-12-04 | impl | docs/specs/2026-12-04-Spec-TaskReportTargetName-v1.0.md | **任务报告 target 显示订阅名称** — `TaskReportService` 增可选 `targetName`，`target:` 优先、空/非订阅目标回退 `targetId`；`AppController` sink 用 `getSubscriptionRemarks` 解析；`TaskReportServiceTest` 21/21、非 UI 71/71；UI/Release 见交付记录 |
 | 2026-12-04 | impl | docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md | **任务报告浮层门禁已修复** — 任务页 + 记录选中 + 窗口 2 s；`setActive(false)` 立即取消/关闭，`reportPopupAllowed()=active_&&IsShown()`，dwell 归属选中行、窗口内移动不重置；切页/选中变化/离开窗口即取消。验证=`UI_TASKREPORTHOVER` 5 连跑、`UI_AUTOTASKREPORT` 2 连跑、非 UI 71/71、UI 18/18、`build-and-test.bat` EXIT 0（307.40 s）；Release `validproxy.exe` 31,506,013 B / `validproxy-cli.exe` 10,023,130 B，`package-win7-release.ps1` EXIT 0，Release 冒烟 5/5；未发布 |

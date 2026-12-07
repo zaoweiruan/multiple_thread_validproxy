@@ -143,6 +143,30 @@ TEST_F(TaskReportServiceTest, FormatReportUsesHorizontalFieldLayout) {
               "total: 3 | success: 2 | failed: 1 | skipped: 0");
 }
 
+TEST_F(TaskReportServiceTest, FormatReportAddsUpdateProxyTotals) {
+    task::TaskHandle h;
+    h.taskId = "t6d";
+    h.type = task::TaskType::UPDATE_SUBSCRIPTION;
+    h.status = task::TaskStatus::COMPLETED;
+    task::TaskStats st;
+    st.total = 1;
+    st.success = 1;
+    st.profilesParsed = 120;
+    st.profilesInserted = 30;
+    const std::string r = svc_.formatReport(h, st, "", "订阅 A");
+    EXPECT_NE(r.find("parsedProxies: 120 | insertedProxies: 30"), std::string::npos)
+        << r;
+}
+
+TEST_F(TaskReportServiceTest, FormatReportOmitsProxyTotalsForNonUpdateTasks) {
+    task::TaskHandle h;
+    h.taskId = "t6e";
+    h.type = task::TaskType::DEDUP;
+    h.status = task::TaskStatus::COMPLETED;
+    const std::string r = svc_.formatReport(h, task::TaskStats{}, "");
+    EXPECT_EQ(r.find("parsedProxies:"), std::string::npos);
+}
+
 TEST_F(TaskReportServiceTest, FormatReportUsesSubscriptionNameForTarget) {
     task::TaskHandle h;
     h.taskId = "t6a";

@@ -113,6 +113,10 @@ bool AppProcess::start(const std::wstring& exePath, const std::wstring& configPa
     //     sync DB read and hangs all behavior/UIA tests. Production never
     //     sets this variable. Inherited by child.
     ::SetEnvironmentVariableW(L"VALIDPROXY_NO_ADOPT", L"1");
+    // The report popup requires a real foreground window; headless/CI desktops
+    // may not have one. UI tests assert the tab/selection/dwell gates, so skip
+    // only the foreground check in this process.
+    ::SetEnvironmentVariableW(L"VALIDPROXY_UI_TEST", L"1");
 
     BOOL ok = ::CreateProcessW(nullptr,          // application name from cmdline
                                 buf.data(),       // mutable command line

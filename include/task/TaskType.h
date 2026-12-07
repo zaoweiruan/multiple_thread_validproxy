@@ -71,6 +71,10 @@ struct TaskStats {
     // subscription. Appended after `failures` so existing positional
     // initialisers {total, success, failed, skipped} stay valid.
     int skippedOtherSub = 0;
+    // Subscription-update proxy totals (2026-12-07): parsed share-link count
+    // and newly inserted ProfileItem count across all processed subscriptions.
+    int profilesParsed = 0;
+    int profilesInserted = 0;
 };
 
 struct TaskHandle {

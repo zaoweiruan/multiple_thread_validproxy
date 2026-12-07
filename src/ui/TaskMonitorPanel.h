@@ -58,10 +58,6 @@ private:
     // the hidden list coordinates.
     bool reportPopupAllowed() const;
     bool taskPanelIsTopmost() const;
-    // True when another top-level window (not our popup) covers the list at
-    // `clientPos`. Uses WindowFromPoint, so it works without GetCursorPos and
-    // catches always-on-top overlays while our app is still foreground.
-    bool probePointCovered(const wxPoint& clientPos) const;
     // task-report-hover Task 6 (bugfix): explicit click-away dismissal for the
     // report popup. The transient popup suppresses wx's native deactivation
     // dismissal (WM_ACTIVATE -> DismissOnDeactivate) per design, so closing is

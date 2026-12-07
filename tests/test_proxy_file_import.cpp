@@ -422,6 +422,7 @@ TEST_F(ProxyFileImportServiceTest, UpdateProfileItemsCountsAndRollsBackOnCancel)
     std::atomic<bool> cancel{false};
     const bool ok = updater.updateProfileItems("sub-a", profiles, &stats, &cancel);
     EXPECT_TRUE(ok);
+    EXPECT_EQ(stats.parsed, 300);
     EXPECT_EQ(stats.inserted, 300);
     EXPECT_TRUE(stats.committed);
     EXPECT_EQ(countProfiles("sub-a"), 300);

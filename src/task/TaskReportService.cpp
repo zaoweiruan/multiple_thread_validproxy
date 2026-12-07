@@ -116,6 +116,16 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
     if (stats.skippedOtherSub > 0) {
         out << "skipped (other subscription): " << stats.skippedOtherSub << "\n";
     }
+    // Subscription updates also report the proxy-level totals (2026-12-07):
+    // how many share links were parsed and how many new ProfileItem rows were
+    // inserted. Emitted for update tasks even when both are zero; other task
+    // types only when a container aggregated non-zero child counters.
+    const bool updateTask = handle.type == task::TaskType::UPDATE_SUBSCRIPTION ||
+                            handle.type == task::TaskType::UPDATE_ALL;
+    if (updateTask || stats.profilesParsed > 0 || stats.profilesInserted > 0) {
+        out << "parsedProxies: " << stats.profilesParsed
+            << " | insertedProxies: " << stats.profilesInserted << "\n";
+    }
 
     // ── failed subscription identities (update tasks, 2026-11-26) ──
     if (!stats.failures.empty()) {

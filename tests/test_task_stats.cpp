@@ -38,6 +38,19 @@ TEST_F(TaskStatsTest, AccumulatesSkippedOtherSubscription) {
     EXPECT_EQ(ctx.stats.skippedOtherSub, 2);
 }
 
+TEST_F(TaskStatsTest, AccumulatesProxyTotals) {
+    task::TaskStats first;
+    first.profilesParsed = 100;
+    first.profilesInserted = 20;
+    task::TaskStats second;
+    second.profilesParsed = 50;
+    second.profilesInserted = 5;
+    ctx.addStats(first);
+    ctx.addStats(second);
+    EXPECT_EQ(ctx.stats.profilesParsed, 150);
+    EXPECT_EQ(ctx.stats.profilesInserted, 25);
+}
+
 TEST_F(TaskStatsTest, DefaultsToZero) {
     // 默认构造：全 0。
     EXPECT_EQ(ctx.stats.total, 0);
