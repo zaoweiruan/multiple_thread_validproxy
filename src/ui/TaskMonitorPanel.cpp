@@ -233,24 +233,27 @@ bool TaskMonitorPanel::taskPanelIsTopmost() const {
     // "Topmost" means our main window owns the foreground. If another app is
     // foreground (including an always-on-top window covering the task list),
     // the popup must not appear.
-    // On a real desktop, another process owning the foreground means the task
-    // window is covered. UI tests run on headless/CI desktops where no stable
-    // foreground exists; they set VALIDPROXY_UI_TEST=1 to assert the other
-    // gates without the foreground condition.
+    // On a real desktop the task window must itself be on top. In particular a
+    // CONFIG DIALOG (same process, different top-level window) covers the task
+    // list and must suppress the popup — accepting any same-process window
+    // would draw the report over the config editor (owner screenshot
+    // 2026-12-07). The report popup itself is the only other allowed root (it
+    // may own focus while the user reads it).
+    // UI tests run on headless/CI desktops without a stable foreground; they
+    // set VALIDPROXY_UI_TEST=1 to assert the tab/selection/dwell gates.
     if (std::getenv("VALIDPROXY_UI_TEST") != nullptr) {
         return true;
     }
     const HWND foreground = ::GetForegroundWindow();
-    if (foreground != nullptr) {
-        const HWND foregroundRoot = ::GetAncestor(foreground, GA_ROOT);
-        DWORD foregroundPid = 0;
-        ::GetWindowThreadProcessId(foregroundRoot, &foregroundPid);
-        if (foregroundRoot != topHwnd &&
-            foregroundPid != ::GetCurrentProcessId()) {
-            return false;
-        }
+    if (foreground == nullptr) return false;
+    const HWND foregroundRoot = ::GetAncestor(foreground, GA_ROOT);
+    if (foregroundRoot == topHwnd) return true;
+    if (reportPopup_ != nullptr && reportPopup_->IsShown() &&
+        foregroundRoot ==
+            ::GetAncestor(static_cast<HWND>(reportPopup_->GetHWND()), GA_ROOT)) {
+        return true;   // interaction inside the open report popup
     }
-    return true;
+    return false;
 }
 
 bool TaskMonitorPanel::reportPopupAllowed() const {
