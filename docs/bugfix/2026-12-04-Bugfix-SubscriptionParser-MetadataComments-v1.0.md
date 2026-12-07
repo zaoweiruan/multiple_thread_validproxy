@@ -78,11 +78,11 @@ bool hasProtocol = (content.find("://") != std::string::npos);
 | 真实文件 `best59_base64.txt` | 49 新增 / 10 重复，0 失败 |
 | 真实文件 `proxy_configs.txt` | 631 新增 / 78 重复 / 1 无效，`failedOnly=0` |
 | 非 UI 全量 | **71/71 passed**（122.01 s） |
-| UI 门禁 | **18/18 passed**，`scripts/build-and-test.bat` **EXIT 0**（367.28 s） |
-| Release 构建/打包 | EXIT 0；`validproxy.exe` 31,510,697 B `FC50A0F0…D885`，`validproxy-cli.exe` 10,023,130 B `71898831…4F4` |
+| UI 门禁 | **18/18 passed**，`scripts/build-and-test.bat` **EXIT 0**（229.36 s） |
+| Release 构建/打包 | EXIT 0；`validproxy.exe` 31,511,537 B `66D29CBA…020B`，`validproxy-cli.exe` 10,023,130 B `13434288…9032` |
 | Release 冒烟 | 服务/解析/菜单 3/3 + 悬停/自动任务报告 2/2，均通过 |
 
-版本自报：`v1.6.3-19-g1f9c16f-dirty`（`Git commit: 1f9c16f`；`-dirty` 仅因既有的未提交 `bin/config.json`）。
+版本自报：`v1.6.3-21-g7bca7c8-dirty`（`Git commit: 7bca7c8`；`-dirty` 仅因既有的未提交 `bin/config.json`）。
 
 ## 5. 备注
 
