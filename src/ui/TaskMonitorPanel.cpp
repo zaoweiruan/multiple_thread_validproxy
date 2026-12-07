@@ -222,13 +222,26 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     updateButtonStates(task::TaskQueueSnapshot());   // start fully disabled
 }
 
+bool TaskMonitorPanel::taskPanelIsTopmost() const {
+    if (!active_ || !IsShown()) return false;
+    wxTopLevelWindow* top = wxDynamicCast(
+        wxGetTopLevelParent(const_cast<TaskMonitorPanel*>(this)), wxTopLevelWindow);
+    if (top == nullptr || !top->IsShown() || top->IsIconized()) return false;
+    const HWND topHwnd = static_cast<HWND>(top->GetHWND());
+
+    // "Topmost" means our main window owns the foreground. If another app is
+    // foreground (including an always-on-top window covering the task list),
+    // the popup must not appear.
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground == nullptr ||
+        ::GetAncestor(foreground, GA_ROOT) != topHwnd) {
+        return false;
+    }
+    return true;
+}
+
 bool TaskMonitorPanel::reportPopupAllowed() const {
-    // Requirement (2026-12-04): the popup exists only while the 任务 page is
-    // the selected bottom view. active_ is set by MainFrame::switchBottomView
-    // and IsShown() covers the page itself; do NOT use IsShownOnScreen() here —
-    // it is false on locked/headless desktops even for a visible window and
-    // made the dwell cancel itself between synthetic motions in UI tests.
-    return active_ && IsShown();
+    return taskPanelIsTopmost();
 }
 
 void TaskMonitorPanel::setActive(bool active) {
@@ -279,6 +292,12 @@ void TaskMonitorPanel::refreshNow() {
     // 2026-12-02: rebuild ONLY when a row-visible field changed. The previous
     // unconditional DeleteAllItems every second reset the scroll position and
     // hover on the bottom rows, making the 2 s dwell practically unreachable.
+    // Close an open popup when the app lost the foreground (another window is
+    // now on top). Reopening still requires the full 2 s dwell.
+    if (reportPopup_ != nullptr && reportPopup_->IsShown() && !reportPopupAllowed()) {
+        hideReportPopup();
+    }
+
     const std::string sig = listSignature(snap);
     if (listBuilt_ && sig == lastListSignature_) {
         updateButtonStates(snap);
@@ -902,6 +921,20 @@ void TaskMonitorPanel::onDwellTimer(wxTimerEvent&) {
         hideReportPopup();
         return;
     }
+    // The frame can be foreground and still have the task list covered by an
+    // always-on-top window. Probe the dwell point; the popup itself is not on
+    // screen yet at this point.
+    if (pendingList_ != nullptr) {
+        const wxPoint screen = pendingList_->ClientToScreen(dwellPos_);
+        POINT probe{screen.x, screen.y};
+        const HWND under = ::WindowFromPoint(probe);
+        const HWND topHwnd = ::GetAncestor(static_cast<HWND>(GetHWND()), GA_ROOT);
+        if (under != nullptr && ::GetAncestor(under, GA_ROOT) != topHwnd) {
+            cancelDwell();
+            hideReportPopup();
+            return;
+        }
+    }
     if (dwellKey_.empty() || selectedKey_.empty() || dwellKey_ != selectedKey_) {
         cancelDwell();
         return;
@@ -1028,16 +1061,18 @@ void TaskMonitorPanel::onListLeave(wxMouseEvent& event) {
     // 2026-12-04: the dwell is window-scoped — keep it while the cursor is
     // anywhere inside the task monitor panel (list, buttons, blank space) or
     // over the report popup. Only a true exit cancels the 2 s timer.
-    RECT panelRect{};
-    const bool havePanelRect =
-        ::GetWindowRect(static_cast<HWND>(GetHWND()), &panelRect) != FALSE;
+    // WindowFromPoint (not just a rect test) is required here: when another
+    // top-level window covers the task list, the cursor coordinates can still
+    // lie inside the panel rect, but the pointer is no longer over OUR window.
     RECT prr{};
     const bool havePopupRect =
         reportPopup_ != nullptr &&
         ::GetWindowRect(static_cast<HWND>(reportPopup_->GetHWND()), &prr) != FALSE;
+    const HWND under = ::WindowFromPoint(cp);
+    const HWND topHwnd = ::GetAncestor(static_cast<HWND>(GetHWND()), GA_ROOT);
     const bool cursorOverPanel =
-        haveCursor && havePanelRect && IsShownOnScreen() &&
-        ::PtInRect(&panelRect, cp) != FALSE;
+        haveCursor && under != nullptr &&
+        ::GetAncestor(under, GA_ROOT) == topHwnd;
     const bool cursorOverPopup =
         haveCursor && havePopupRect &&
         ::IsWindowVisible(static_cast<HWND>(reportPopup_->GetHWND())) != FALSE &&

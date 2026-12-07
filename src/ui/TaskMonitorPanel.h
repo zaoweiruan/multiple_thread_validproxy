@@ -52,10 +52,12 @@ private:
     // panel (outside the list) keeps/arms the 2 s timer for the selected row.
     void onPanelMotion(wxMouseEvent& event);
     void onListLeave(wxMouseEvent& event);
-    // Popup gate: 任务 page active + panel shown + top-level not minimized or
-    // hidden to tray. IsShownOnScreen() is too strict on headless/locked
-    // desktops (it also reports false for a visible window there).
+    // Popup gate: 任务 page active + panel shown + main window foreground and
+    // not covered by another top-level window over the task list. Being
+    // covered must suppress the popup even while the pointer still sits over
+    // the hidden list coordinates.
     bool reportPopupAllowed() const;
+    bool taskPanelIsTopmost() const;
     // task-report-hover Task 6 (bugfix): explicit click-away dismissal for the
     // report popup. The transient popup suppresses wx's native deactivation
     // dismissal (WM_ACTIVATE -> DismissOnDeactivate) per design, so closing is

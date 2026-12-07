@@ -39,6 +39,13 @@
   - 使用 `pickListRowPoint` 避开浮窗遮挡。
 - `tests/ui/framework/ListView.h`：`pickListRowPoint` 只在 `WindowFromPoint` 命中列表本身/子窗口时取点。
 
+## P3b 前台 / 覆盖门禁（2026-12-07）
+
+- `taskPanelIsTopmost()`：`active_ && IsShown()` + 顶层未最小化 + `GetForegroundWindow` 根窗口为本应用。
+- `onDwellTimer`：`WindowFromPoint(dwellPos_)` 若落在其他顶层窗口 → 取消（覆盖 always-on-top）。
+- `refreshNow`：浮层显示中失去前台 → 隐藏。
+- 测试：`TestMain` 最小化控制台；`restoreFrame` / 轮询用 `AttachThreadInput` 抢前台；悬停连跑 3 次。
+
 ## P4 门禁
 
 ```powershell

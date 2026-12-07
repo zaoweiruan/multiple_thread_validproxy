@@ -191,7 +191,22 @@ bool popupChildShows(HWND popup, const std::string& needle) {
 
 void restoreFrame(HWND hMain) {
     ::ShowWindow(hMain, SW_RESTORE);
+    // SetForegroundWindow is refused when the caller does not own the
+    // foreground; temporarily attach to the foreground thread first.
+    const HWND foreground = ::GetForegroundWindow();
+    const DWORD foregroundThread =
+        foreground != nullptr ? ::GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD thisThread = ::GetCurrentThreadId();
+    if (foregroundThread != 0 && foregroundThread != thisThread) {
+        ::AttachThreadInput(thisThread, foregroundThread, TRUE);
+    }
     ::SetForegroundWindow(hMain);
+    ::BringWindowToTop(hMain);
+    ::SetWindowPos(hMain, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    if (foregroundThread != 0 && foregroundThread != thisThread) {
+        ::AttachThreadInput(thisThread, foregroundThread, FALSE);
+    }
     const DWORD start = ::GetTickCount();
     while (::IsIconic(hMain) &&
            static_cast<int>(::GetTickCount() - start) < 4000) {
@@ -200,6 +215,28 @@ void restoreFrame(HWND hMain) {
         ::Sleep(100);
     }
     ::Sleep(150);
+}
+
+void bringFrameToForeground(HWND hMain) {
+    if (hMain == nullptr) return;
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground != nullptr &&
+        ::GetAncestor(foreground, GA_ROOT) == hMain) {
+        return;
+    }
+    const DWORD fgThread =
+        foreground != nullptr ? ::GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD thisThread = ::GetCurrentThreadId();
+    if (fgThread != 0 && fgThread != thisThread) {
+        ::AttachThreadInput(thisThread, fgThread, TRUE);
+    }
+    ::SetForegroundWindow(hMain);
+    ::BringWindowToTop(hMain);
+    ::SetWindowPos(hMain, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    if (fgThread != 0 && fgThread != thisThread) {
+        ::AttachThreadInput(thisThread, fgThread, FALSE);
+    }
 }
 
 bool isRowSelected(HWND hList, int row) {
@@ -250,6 +287,7 @@ HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title
             // selection; re-select so the dwell can arm again.
             clickRow(hList, row);
         }
+        bringFrameToForeground(hMain);
         POINT pt{};
         if (pickListRowPoint(hList, row, &pt)) {
             ::SetCursorPos(pt.x, pt.y);

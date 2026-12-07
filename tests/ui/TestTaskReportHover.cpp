@@ -38,6 +38,28 @@ namespace {
 constexpr int kRowWaitMs = 30000;    // dedup run + 1s refresh cadence
 constexpr int kPopupWaitMs = 8000;   // report popup appearance
 
+void bringFrameToForeground(HWND hMain) {
+    if (hMain == nullptr) return;
+    const HWND foreground = ::GetForegroundWindow();
+    if (foreground != nullptr &&
+        ::GetAncestor(foreground, GA_ROOT) == hMain) {
+        return;
+    }
+    const DWORD fgThread =
+        foreground != nullptr ? ::GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD thisThread = ::GetCurrentThreadId();
+    if (fgThread != 0 && fgThread != thisThread) {
+        ::AttachThreadInput(thisThread, fgThread, TRUE);
+    }
+    ::SetForegroundWindow(hMain);
+    ::BringWindowToTop(hMain);
+    ::SetWindowPos(hMain, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    if (fgThread != 0 && fgThread != thisThread) {
+        ::AttachThreadInput(thisThread, fgThread, FALSE);
+    }
+}
+
 bool isRowSelected(HWND hList, int row) {
     const LRESULT state = ::SendMessageW(
         hList, LVM_GETITEMSTATE, static_cast<WPARAM>(row), LVIS_SELECTED);
@@ -228,7 +250,22 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     //    report is published, i.e. after the startup settle) so the hover
     //    really happens on a visible row and the popup can render. ────────
     ::ShowWindow(hMain, SW_RESTORE);
-    ::SetForegroundWindow(hMain);
+    {
+        const HWND foreground = ::GetForegroundWindow();
+        const DWORD foregroundThread =
+            foreground != nullptr ? ::GetWindowThreadProcessId(foreground, nullptr) : 0;
+        const DWORD thisThread = ::GetCurrentThreadId();
+        if (foregroundThread != 0 && foregroundThread != thisThread) {
+            ::AttachThreadInput(thisThread, foregroundThread, TRUE);
+        }
+        ::SetForegroundWindow(hMain);
+        ::BringWindowToTop(hMain);
+        ::SetWindowPos(hMain, HWND_TOP, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        if (foregroundThread != 0 && foregroundThread != thisThread) {
+            ::AttachThreadInput(thisThread, foregroundThread, FALSE);
+        }
+    }
     const DWORD restoreStart = ::GetTickCount();
     while (::IsIconic(hMain) &&
            static_cast<int>(::GetTickCount() - restoreStart) < 4000) {
@@ -290,6 +327,8 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
             }
             continue;
         }
+        // The popup gate requires our frame to be the foreground window.
+        bringFrameToForeground(hMain);
         // Re-post the motion while polling: a task-completion refresh can
         // rebuild the rows and cancel the dwell timer; one synthetic motion is
         // not enough to survive that race.

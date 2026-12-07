@@ -4,7 +4,7 @@
 - **类型**: spec
 - **模块**: `TaskMonitorPanel` / `MainFrame`（底部任务页）
 - **日期**: 2026-12-04
-- **状态**: 📝 implemented（验证见 §5）
+- **状态**: 📝 implemented（验证见 §5；2026-12-07 追加前台/覆盖门禁，见 §6）
 - **关联**:
   - `docs/specs/2026-12-02-Spec-TaskReportHoverDwell-v1.0.md`（选中 + 2 s 悬停）
   - `docs/specs/2026-11-24-Spec-TaskReportHover-v1.0.md`（报告浮层原始设计）
@@ -75,6 +75,8 @@
 | E9 | 1 s 刷新但行签名不变 | 不重置计时 |
 | E10 | 选中行离开历史列表 | 取消计时/关闭 |
 | E11 | 无报告/占位行/待执行行 | 不弹 |
+| E12 | 任务列表被其他应用窗口覆盖（本应用失去前台） | 不弹；已打开浮层在 1 s 刷新内关闭 |
+| E13 | 前台仍是本应用，但列表被 always-on-top 窗口覆盖 | 到时探测点不属于本窗口 → 不弹 |
 
 ## 4. 实现
 
@@ -90,15 +92,25 @@
 
 | 项目 | 结果 |
 |------|------|
-| `UI_TASKREPORTHOVER` | 连续 5 次通过（含切页/选中变化窗口） |
-| `UI_AUTOTASKREPORT`（dwell 用例） | 连续 2 次通过；新增切页断言 |
+| `UI_TASKREPORTHOVER` | 前台门禁后连续 3 次通过（含切页/选中变化窗口） |
+| `UI_AUTOTASKREPORT`（dwell 用例） | 连续 3 次通过；新增切页断言 |
 | 完整 UI | **18/18 passed** |
-| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（367.28 s） |
+| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（229.36 s） |
 | 非 UI | **71/71 passed**（122.01 s，最终代码） |
 | Release | `validproxy.exe` 31,510,697 B `FC50A0F0…D885`；`validproxy-cli.exe` 10,023,130 B `71898831…4F4`；`package-win7-release.ps1` EXIT 0 |
 | Release 冒烟 | 悬停/自动任务报告 2/2；服务/解析/菜单 3/3（均通过） |
 
-版本：`v1.6.3-19-g1f9c16f-dirty`（`Git commit: 1f9c16f`；`-dirty` 仅因既有的未提交 `bin/config.json`）。
+版本：`v1.6.3-19-g1f9c16f-dirty`（`Git commit: 1f9c16f`；`-dirty` 仅因既有的未提交 `bin/config.json`）。前台门禁为后续提交，Release 将在最终提交后重建。
+
+## 6. 2026-12-07 追加：前台 / 覆盖门禁
+
+- `taskPanelIsTopmost()`：
+  - `active_ && IsShown()`；
+  - 顶层窗口未最小化/隐藏；
+  - `GetForegroundWindow()` 的根窗口必须是本应用主窗口。
+- `onDwellTimer`：到时再用 `WindowFromPoint(dwellPos_)` 检查列表探测点；若被其他顶层窗口覆盖（包括 always-on-top）→ 取消。
+- `refreshNow()`：浮层已显示但 `reportPopupAllowed()` 为 false（应用失去前台）→ 隐藏；重新满足条件后仍需完整 2 s。
+- UI 测试：`TestMain` 最小化测试控制台；`restoreFrame` / 悬停轮询用 `AttachThreadInput + SetForegroundWindow + BringWindowToTop` 确保被测应用前台，避免测试环境把“被覆盖”误判为产品缺陷。
 
 新增/修改的 UI 断言：
 

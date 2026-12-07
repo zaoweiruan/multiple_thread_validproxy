@@ -9,6 +9,13 @@
 #include "framework/UIAutomation.h"
 
 int main(int argc, char* argv[]) {
+    // The report popup now suppresses itself when another top-level window
+    // covers the task list. Keep the test console out of the way so the
+    // sandbox application is the visible window under the synthetic pointer.
+    if (HWND console = ::GetConsoleWindow()) {
+        ::ShowWindow(console, SW_MINIMIZE);
+    }
+
     // COM apartment for UIA; balanced at process exit.
     ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     uitest::Uia::instance().init();   // create IUIAutomation + desktop element
