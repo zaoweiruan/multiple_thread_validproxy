@@ -66,25 +66,6 @@ std::wstring utf8ToWide(const std::string& text) {
     return out;
 }
 
-bool envFlagSet(const char* name) {
-    char buf[8] = {0};
-    const DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(sizeof(buf)));
-    return n > 0 && n < sizeof(buf) && buf[0] == '1';
-}
-
-// Yes/No, always foreground. `defaultNo` selects the safe button.
-bool askYesNo(const std::wstring& text, const wchar_t* caption, bool defaultNo) {
-    UINT flags = MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND;
-    if (defaultNo) {
-        flags |= MB_DEFBUTTON2;
-    }
-    return MessageBoxW(nullptr, text.c_str(), caption, flags) == IDYES;
-}
-
-void showInfo(const std::wstring& text, const wchar_t* caption) {
-    MessageBoxW(nullptr, text.c_str(), caption, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
-}
-
 void showError(const std::wstring& text, const wchar_t* caption) {
     MessageBoxW(nullptr, text.c_str(), caption, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 }
@@ -219,8 +200,6 @@ bool rewriteConfigPaths(const std::string& configPath, const std::string& oldPat
 bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                        config::AppConfig& appConfig, bool& freshCreated) {
     freshCreated = false;
-    const bool autoCreate = envFlagSet("VALIDPROXY_DB_AUTOCREATE");
-    const bool autoRebuild = envFlagSet("VALIDPROXY_DB_AUTOREBUILD");
 
     for (int pass = 0; pass < 4; ++pass) {
         std::string dbPath = appConfig.database_path;
@@ -251,24 +230,8 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
             }
 
             case service::DbStartupAction::PromptRecover: {
-                const std::wstring text = i18n::wf(
-                        i18n::StrId::Startup_RecoverPrompt,
-                        { utf8ToWide(dbPath), utf8ToWide(insp.backupPath) });
-                if (!askYesNo(text,
-                              i18n::w(i18n::StrId::Startup_Title_RestoreBackup),
-                              /*defaultNo=*/true)) {
-                    // Rename to .orphan so it can never be mistaken for recovered data.
-                    const std::string orphan =
-                            insp.backupPath.substr(0, insp.backupPath.find(".bak.")) +
-                            ".orphan." + service::DatabaseBootstrap::backupTimestamp();
-                    std::error_code ec;
-                    std::filesystem::rename(insp.backupPath, orphan, ec);
-                    Logger::write("database bootstrap: backup kept as " +
-                                          utils::toWindowsPath(orphan),
-                                  LogLevel::INFO);
-                    appConfig.database_path = dbPath;
-                    continue;  // re-probe: now MissingFile
-                }
+                // Silent recovery: a sibling .bak.<ts> is the only usable data;
+                // restore it without a confirmation box.
                 std::string err;
                 if (!service::DatabaseBootstrap::restoreFromBackup(insp.backupPath, dbPath,
                                                                    err)) {
@@ -277,9 +240,9 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                               i18n::w(i18n::StrId::Startup_Title_RestoreBackup));
                     return false;
                 }
-                showInfo(i18n::wf(i18n::StrId::Startup_Restored,
-                                          { utf8ToWide(insp.backupPath) }),
-                         i18n::w(i18n::StrId::Startup_Title_RestoreBackup));
+                Logger::write("database bootstrap: restored " +
+                                      utils::toWindowsPath(insp.backupPath),
+                              LogLevel::REPORT);
                 appConfig.database_path = dbPath;
                 continue;
             }
@@ -298,23 +261,6 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                 }
 
                 const bool samePath = (target == dbPath);
-                std::wstring text;
-                if (samePath) {
-                    text = i18n::wf(i18n::StrId::Startup_CreatePromptSame,
-                                   { utf8ToWide(insp.detail), utf8ToWide(dbPath) });
-                } else {
-                    text = i18n::wf(i18n::StrId::Startup_CreatePromptOther,
-                                   { utf8ToWide(insp.detail), utf8ToWide(dbPath),
-                                     utf8ToWide(target) });
-                }
-
-                if (!autoCreate &&
-                    !askYesNo(text, i18n::w(i18n::StrId::Startup_Title_CreateDatabase),
-                              /*defaultNo=*/false)) {
-                    showInfo(i18n::w(i18n::StrId::Startup_FixConfigPath),
-                             i18n::w(i18n::StrId::Startup_Title_CreateDatabase));
-                    return false;
-                }
 
                 std::string createError;
                 bool created = false;
@@ -340,9 +286,6 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                         Logger::write("database bootstrap: config rewrite failed: " +
                                               rewriteError,
                                       LogLevel::WARN);
-                        showInfo(i18n::wf(i18n::StrId::Startup_ConfigNotUpdated,
-                                          { utf8ToWide(rewriteError), utf8ToWide(target) }),
-                                 i18n::w(i18n::StrId::Startup_Title_CreateDatabase));
                     }
                 }
                 appConfig.database_path = target;
@@ -350,39 +293,14 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                                       " (probe=" +
                                       std::to_string(static_cast<int>(insp.probe)) + ")",
                               LogLevel::REPORT);
-                showInfo(i18n::wf(i18n::StrId::Startup_Created, { utf8ToWide(target) }),
-                         i18n::w(i18n::StrId::Startup_Title_CreateDatabase));
                 continue;
             }
 
             case service::DbStartupAction::PromptRebuild: {
                 const std::string victim = dbPath;
 
-                std::wstring head;
-                if (insp.probe == service::DbProbe::MissingCoreTables) {
-                    head = i18n::w(i18n::StrId::Startup_RebuildHeadMissingTables);
-                } else if (insp.probe == service::DbProbe::WalPending) {
-                    head = i18n::w(i18n::StrId::Startup_RebuildHeadWalPending);
-                } else {
-                    head = i18n::w(i18n::StrId::Startup_RebuildHeadNotSqlite);
-                }
-
                 std::string target = service::DatabaseBootstrap::defaultTargetPath(
                         exeDir, dbPath);
-                const std::wstring text = i18n::wf(
-                        i18n::StrId::Startup_RebuildPrompt,
-                        { head, utf8ToWide(insp.detail), utf8ToWide(victim),
-                          utf8ToWide(target) });
-
-                if (!autoRebuild &&
-                    !askYesNo(text, i18n::w(i18n::StrId::Startup_Title_RebuildDatabase),
-                              /*defaultNo=*/true)) {
-                    if (insp.probe == service::DbProbe::WalPending) {
-                        showInfo(i18n::w(i18n::StrId::Startup_WalCannotRecover),
-                                 i18n::w(i18n::StrId::Startup_Title_RebuildDatabase));
-                    }
-                    return false;
-                }
 
                 std::string bak;
                 {
@@ -427,9 +345,6 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                 Logger::write("database bootstrap: rebuilt " + utils::toWindowsPath(target) +
                                       " from " + utils::toWindowsPath(bak),
                               LogLevel::REPORT);
-                showInfo(i18n::wf(i18n::StrId::Startup_Rebuilt,
-                                          { utf8ToWide(target), utf8ToWide(bak) }),
-                         i18n::w(i18n::StrId::Startup_Title_RebuildDatabase));
                 continue;
             }
         }

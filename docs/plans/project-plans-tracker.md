@@ -17,6 +17,7 @@ updated: 2026-12-04
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-07 | impl | docs/specs/2026-12-07-Spec-SilentStartupDbConfig-v1.0.md | **启动空库/配置下载静默自动** — 删除建库/重建/恢复确认与成功框；云端 pull 仅状态栏+日志，push 保留确认；验证=Debug 0、UI_MAINWINDOW/UI_MENUACTION/UI_POPUPGUARD 3/3；UI/Release 见交付记录 |
 | 2026-12-04 | impl | docs/specs/2026-12-04-Spec-TaskReportTargetName-v1.0.md | **任务报告 target 显示订阅名称** — `TaskReportService` 增可选 `targetName`，`target:` 优先、空/非订阅目标回退 `targetId`；`AppController` sink 用 `getSubscriptionRemarks` 解析；`TaskReportServiceTest` 21/21、非 UI 71/71；UI/Release 见交付记录 |
 | 2026-12-04 | impl | docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md | **任务报告浮层门禁已修复** — 任务页 + 记录选中 + 窗口 2 s；`setActive(false)` 立即取消/关闭，`reportPopupAllowed()=active_&&IsShown()`，dwell 归属选中行、窗口内移动不重置；切页/选中变化/离开窗口即取消。验证=`UI_TASKREPORTHOVER` 5 连跑、`UI_AUTOTASKREPORT` 2 连跑、非 UI 71/71、UI 18/18、`build-and-test.bat` EXIT 0（229.36 s）；Release `validproxy.exe` 31,511,537 B / `validproxy-cli.exe` 10,023,130 B，`package-win7-release.ps1` EXIT 0，Release 冒烟 5/5；未发布 |
 | 2026-12-04 | impl | docs/specs/2026-12-02-Spec-ImportProxiesFromFileTask-v1.3.md | **从文件导入代理已实现（P0–P5）** — 功能 `581d58e`，`//` 元数据/base64 解析修复 `86d6df4`；Debug 构建 0、定向 7/7、非 UI 71/71（122.01 s）、UI 18/18、`build-and-test.bat` EXIT 0（229.36 s）；最终 Release（`7bca7c8`）`validproxy.exe` 31,511,537 B / `validproxy-cli.exe` 10,023,130 B，`package-win7-release.ps1` EXIT 0，Release 冒烟 5/5；未发布；文件对话框实际点击路径未自动化（见 Spec §9.3） |

@@ -1314,9 +1314,13 @@ void runCloudOperationAsync(MainFrame* frame, sqlite3* db, const std::string& lo
         net::WebDavCredentials credentials;
         std::string credError;
         if (!net::WebDavCredentialsStore::load(credentials, credError)) {
-            frame->CallAfter([frame, credError]() {
-                wxMessageBox(wxString::FromUTF8(credError.c_str()), i18n::wx(i18n::StrId::MainFrame_Dialog_CloudSyncTitle),
-                             wxOK | wxICON_WARNING, frame);
+            frame->CallAfter([frame, credError, push]() {
+                frame->SetStatusText(wxString::FromUTF8(credError.c_str()));
+                if (push) {
+                    wxMessageBox(wxString::FromUTF8(credError.c_str()),
+                                 i18n::wx(i18n::StrId::MainFrame_Dialog_CloudSyncTitle),
+                                 wxOK | wxICON_WARNING, frame);
+                }
             });
             return;
         }
@@ -1338,10 +1342,15 @@ void runCloudOperationAsync(MainFrame* frame, sqlite3* db, const std::string& lo
         }
 
         const bool ok = primary.ok;
-        frame->CallAfter([frame, message, ok]() {
+        frame->CallAfter([frame, message, ok, push]() {
             static_cast<wxFrame*>(frame)->SetStatusText(wxString::FromUTF8(message.c_str()));
-            wxMessageBox(wxString::FromUTF8(message.c_str()), i18n::wx(i18n::StrId::MainFrame_Dialog_CloudSyncTitle),
-                         wxOK | (ok ? wxICON_INFORMATION : wxICON_ERROR), frame);
+            // Downloading (pull) is silent: status bar + log only. Upload keeps
+            // its explicit result dialog (it is already user-confirmed).
+            if (push) {
+                wxMessageBox(wxString::FromUTF8(message.c_str()),
+                             i18n::wx(i18n::StrId::MainFrame_Dialog_CloudSyncTitle),
+                             wxOK | (ok ? wxICON_INFORMATION : wxICON_ERROR), frame);
+            }
         });
     }).detach();
 }
