@@ -730,6 +730,7 @@ TEST_CASE("Report popup needs a selected row and a 2 s dwell", "[autotaskreport]
             // selection; re-select so the dwell gate can arm again.
             clickRow(hList, row);
         }
+        bringFrameToForeground(hMain);
         hoverOnce();
         if (findReportPopup(app.pid(), title) != nullptr) {
             shown = true;

@@ -232,16 +232,41 @@ bool TaskMonitorPanel::taskPanelIsTopmost() const {
     // "Topmost" means our main window owns the foreground. If another app is
     // foreground (including an always-on-top window covering the task list),
     // the popup must not appear.
+    // On a real desktop, another process owning the foreground means the task
+    // window is covered. In headless/locked sessions GetForegroundWindow can
+    // return null; in that case the per-point WindowFromPoint probe later is
+    // the authoritative coverage check.
     const HWND foreground = ::GetForegroundWindow();
-    if (foreground == nullptr ||
-        ::GetAncestor(foreground, GA_ROOT) != topHwnd) {
-        return false;
+    if (foreground != nullptr) {
+        const HWND foregroundRoot = ::GetAncestor(foreground, GA_ROOT);
+        DWORD foregroundPid = 0;
+        ::GetWindowThreadProcessId(foregroundRoot, &foregroundPid);
+        if (foregroundRoot != topHwnd &&
+            foregroundPid != ::GetCurrentProcessId()) {
+            return false;
+        }
     }
     return true;
 }
 
 bool TaskMonitorPanel::reportPopupAllowed() const {
     return taskPanelIsTopmost();
+}
+
+bool TaskMonitorPanel::probePointCovered(const wxPoint& clientPos) const {
+    if (pendingList_ == nullptr) return false;
+    const wxPoint screen = pendingList_->ClientToScreen(clientPos);
+    POINT pt{screen.x, screen.y};
+    const HWND under = ::WindowFromPoint(pt);
+    if (under == nullptr) return false;   // cannot determine; do not block
+    const HWND root = ::GetAncestor(under, GA_ROOT);
+    const HWND ours = ::GetAncestor(
+        static_cast<HWND>(const_cast<TaskMonitorPanel*>(this)->GetHWND()), GA_ROOT);
+    if (reportPopup_ != nullptr && reportPopup_->IsShown() &&
+        root == ::GetAncestor(static_cast<HWND>(reportPopup_->GetHWND()), GA_ROOT)) {
+        return false;   // our own popup is not an occluder
+    }
+    return root != ours;
 }
 
 void TaskMonitorPanel::setActive(bool active) {
@@ -295,6 +320,14 @@ void TaskMonitorPanel::refreshNow() {
     // Close an open popup when the app lost the foreground (another window is
     // now on top). Reopening still requires the full 2 s dwell.
     if (reportPopup_ != nullptr && reportPopup_->IsShown() && !reportPopupAllowed()) {
+        hideReportPopup();
+    }
+
+    // A popup already visible must close if another top-level window comes
+    // over the task list, even without a leave event (the 1 s refresh is the
+    // watchdog). Our own popup is ignored by probePointCovered.
+    if (reportPopup_ != nullptr && reportPopup_->IsShown() && active_ &&
+        probePointCovered(dwellPos_)) {
         hideReportPopup();
     }
 
@@ -924,16 +957,10 @@ void TaskMonitorPanel::onDwellTimer(wxTimerEvent&) {
     // The frame can be foreground and still have the task list covered by an
     // always-on-top window. Probe the dwell point; the popup itself is not on
     // screen yet at this point.
-    if (pendingList_ != nullptr) {
-        const wxPoint screen = pendingList_->ClientToScreen(dwellPos_);
-        POINT probe{screen.x, screen.y};
-        const HWND under = ::WindowFromPoint(probe);
-        const HWND topHwnd = ::GetAncestor(static_cast<HWND>(GetHWND()), GA_ROOT);
-        if (under != nullptr && ::GetAncestor(under, GA_ROOT) != topHwnd) {
-            cancelDwell();
-            hideReportPopup();
-            return;
-        }
+    if (probePointCovered(dwellPos_)) {
+        cancelDwell();
+        hideReportPopup();
+        return;
     }
     if (dwellKey_.empty() || selectedKey_.empty() || dwellKey_ != selectedKey_) {
         cancelDwell();

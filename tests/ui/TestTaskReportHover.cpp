@@ -356,6 +356,12 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
     REQUIRE(hPopup != nullptr);
     REQUIRE(::IsWindowVisible(hPopup) != FALSE);
 
+    // The main frame refreshes the task list every second. The foreground /
+    // coverage watchdog must NOT close a popup that is already open.
+    ::Sleep(2500);
+    REQUIRE(findReportPopup(fx.pid(), popupTitle) != nullptr);
+    REQUIRE(::IsWindowVisible(hPopup) != FALSE);
+
     // ── The popup is anchored near the row (not off-screen at the origin) ─
     RECT pr{};
     REQUIRE(::GetWindowRect(hPopup, &pr) != FALSE);

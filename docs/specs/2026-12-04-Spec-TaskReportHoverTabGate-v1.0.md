@@ -109,11 +109,14 @@
   - 顶层窗口未最小化/隐藏；
   - `GetForegroundWindow()` 的根窗口必须是本应用主窗口。
 - `onDwellTimer`：到时再用 `WindowFromPoint(dwellPos_)` 检查列表探测点；若被其他顶层窗口覆盖（包括 always-on-top）→ 取消。
-- `refreshNow()`：浮层已显示但 `reportPopupAllowed()` 为 false（应用失去前台）→ 隐藏；重新满足条件后仍需完整 2 s。
+- `refreshNow()`：浮层已显示但 `probePointCovered(dwellPos_)` 为真（列表被其他顶层窗口覆盖）→ 隐藏；重新满足条件后仍需完整 2 s。
+  - 浮层自身、独立代理悬浮窗均属于本进程，不得被当作“其他应用覆盖”（2026-12-07 修复：此前 1 s 刷新会关闭刚弹出的浮层，见 `docs/bugfix/2026-12-07-Bugfix-ReportPopupRefreshClose-v1.0.md`）。
+  - `GetForegroundWindow()==nullptr` 的 headless/锁定桌面不直接拒绝，改由 `WindowFromPoint` 覆盖探测判定。
 - UI 测试：`TestMain` 最小化测试控制台；`restoreFrame` / 悬停轮询用 `AttachThreadInput + SetForegroundWindow + BringWindowToTop` 确保被测应用前台，避免测试环境把“被覆盖”误判为产品缺陷。
 
 新增/修改的 UI 断言：
 
 - 弹出后切到「日志」→ 1.2 s 内浮层消失；隐藏 2.5 s 内不重弹；
 - 切回「任务」→ 700 ms 内不弹；重新满 2 s 后弹出；
-- 浮层打开时点击另一行 → 浮层立即消失。
+- 浮层打开时点击另一行 → 浮层立即消失；
+- 浮层打开后等待 2.5 s（跨 2 次 1 s 刷新）→ 浮层仍可见（2026-12-07 回归）。
