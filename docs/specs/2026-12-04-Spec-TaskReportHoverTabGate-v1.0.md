@@ -95,12 +95,12 @@
 | `UI_TASKREPORTHOVER` | 前台门禁后连续 3 次通过（含切页/选中变化窗口） |
 | `UI_AUTOTASKREPORT`（dwell 用例） | 连续 3 次通过；新增切页断言 |
 | 完整 UI | **18/18 passed** |
-| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（307.40 s） |
+| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（255.87 s） |
 | 非 UI | **71/71 passed**（122.01 s，最终代码） |
-| Release | `validproxy.exe` 31,506,013 B `E76A2346…2CC0`；`validproxy-cli.exe` 10,023,130 B `674D4311…0E06`；`package-win7-release.ps1` EXIT 0 |
+| Release | `validproxy.exe` 31,508,257 B `0B3D8A89…A6CF`；`validproxy-cli.exe` 10,025,750 B `2BCC1DE1…E9AE`；`package-win7-release.ps1` EXIT 0 |
 | Release 冒烟 | 悬停/自动任务报告 2/2；服务/解析/菜单 3/3（均通过） |
 
-版本：`v1.6.3-25-ge491821-dirty`（`Git commit: e491821`；`-dirty` 仅因既有的未提交 `bin/config.json`）。前台门禁为后续提交，Release 将在最终提交后重建。
+版本：`v1.6.3-27-g2a64158-dirty`（`Git commit: 2a64158`；`-dirty` 仅因既有的未提交 `bin/config.json`）。前台门禁为后续提交，Release 将在最终提交后重建。
 
 ## 6. 2026-12-07 追加：前台 / 覆盖门禁
 

@@ -48,4 +48,5 @@
 - `TaskReportServiceTest`：新增更新任务输出、非更新任务省略两例；
 - `TaskStatsTest`：`addStats` 累加两字段；
 - `ProxyFileImportServiceTest`：`ProfileWriteStats.parsed == 输入条数`；
-- 构建 + 非 UI 全量 + UI 门禁（见交付记录）。
+- 构建 + 非 UI 全量（71/71）+ `build-and-test.bat` **EXIT 0**（255.87 s）。
+- Release：`validproxy.exe` 31,508,257 B `0B3D8A89…A6CF`；`validproxy-cli.exe` 10,025,750 B `2BCC1DE1…E9AE`（`v1.6.3-27-g2a64158-dirty`，未发布）。

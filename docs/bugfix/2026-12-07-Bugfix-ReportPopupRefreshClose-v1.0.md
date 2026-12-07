@@ -43,6 +43,6 @@ if (reportPopup_ && reportPopup_->IsShown() && !reportPopupAllowed())
 | `UI_TASKREPORTHOVER`（新增“浮层跨 2.5 s 刷新仍可见”） | 连续 3 次通过 |
 | `UI_AUTOTASKREPORT` | 连续 3 次通过 |
 | 完整 UI | **18/18 passed** |
-| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（307.40 s） |
+| `scripts/build-and-test.bat` | **EXIT 0 / ALL TESTS PASSED**（255.87 s） |
 
 新增断言：浮层弹出后 `Sleep(2500)`，`findReportPopup` 仍非空且 `IsWindowVisible` 为真——直接覆盖“定时刷新关闭浮层”的回归。
