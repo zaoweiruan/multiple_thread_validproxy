@@ -25,7 +25,7 @@ class wxPopupTransientWindow;
 // setActive() only tracks whether refreshing is wanted. All controller
 // calls run on the UI thread.
 // ---------------------------------------------------------------
-class TaskMonitorPanel : public wxPanel {
+class TaskMonitorPanel : public wxPanel, public wxEventFilter {
 public:
     TaskMonitorPanel(wxWindow* parent, AppController* controller);
     // The dwell timer is a wxEvtHandler owned by this panel. Without this
@@ -44,6 +44,12 @@ public:
     void refreshNow();
 
 private:
+    // App-wide event filter (2026-12-08): any user interaction with another
+    // control (subscription/proxy list, menu, toolbar, button, search box...)
+    // must dismiss the report popup immediately. Events inside the popup are
+    // ignored so the report can still be scrolled/selected.
+    int FilterEvent(wxEvent& event) override;
+
     void onCancelCurrent(wxCommandEvent& event);
     void onCancelSelected(wxCommandEvent& event);
     void onCancelAll(wxCommandEvent& event);
@@ -175,6 +181,8 @@ private:
     long dwellRow_{-1};
     wxPoint dwellPos_{0, 0};    // list client point used to anchor the popup
     long lastHitRow_{-1};       // last row under the cursor (any hoverable row)
+    // Re-entrancy guard for FilterEvent -> hideReportPopup() -> Dismiss().
+    bool filterDismissing_{false};
 
     wxDECLARE_EVENT_TABLE();
 };

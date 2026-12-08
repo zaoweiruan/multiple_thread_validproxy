@@ -266,6 +266,36 @@ void clickRow(HWND hList, int row) {
     }
 }
 
+// Same as hoverRowForPopup, but the row is re-resolved by display id on every
+// poll: menu commands can prepend/remove finished rows, so a captured index
+// goes stale mid-hover.
+HWND hoverDisplayIdForPopup(HWND hMain, HWND hList, const std::wstring& displayId,
+                            const std::wstring& title, DWORD pid) {
+    ::Sleep(1200);
+    const DWORD start = ::GetTickCount();
+    while (static_cast<int>(::GetTickCount() - start) < kPopupWaitMs) {
+        if (::IsIconic(hMain) || !::IsWindowVisible(hMain)) restoreFrame(hMain);
+        const int row = findRowContaining(hList, 0, displayId);
+        if (row < 0) {
+            ::Sleep(200);
+            continue;
+        }
+        if (!isRowSelected(hList, row)) clickRow(hList, row);
+        bringFrameToForeground(hMain);
+        POINT pt{};
+        if (pickListRowPoint(hList, row, &pt)) {
+            ::SetCursorPos(pt.x, pt.y);
+            ::Sleep(60);
+            POINT cl = pt;
+            ::ScreenToClient(hList, &cl);
+            ::PostMessageW(hList, WM_MOUSEMOVE, 0, MAKELPARAM(cl.x, cl.y));
+        }
+        if (findReportPopup(pid, title) != nullptr) return findReportPopup(pid, title);
+        ::Sleep(200);
+    }
+    return nullptr;
+}
+
 // Hover a row and wait for the report popup with the expected title.
 HWND hoverRowForPopup(HWND hMain, HWND hList, int row, const std::wstring& title,
                       DWORD pid) {
@@ -596,6 +626,32 @@ TEST_CASE("Click-away closes the popup and clearing history is hover-safe",
     restoreFrame(hMain);
     const std::wstring parentTitle = toWide(std::string(u8"任务报告 ") + parentId);
     HWND popup = hoverRowForPopup(hMain, hList, terminals[0], parentTitle, app.pid());
+    REQUIRE(popup != nullptr);
+
+    // 2026-12-08: any command/selection outside the popup dismisses it. Drive a
+    // real menu command (DEDUP) while the report is open; the app-level event
+    // filter must close the popup immediately, before the command's task runs.
+    {
+        std::wstring menuHow;
+        REQUIRE(clickMenu(hMain, ids::MenuProxyCaption, ids::MenuDedupItem, &menuHow));
+        bool closedByMenu = false;
+        const DWORD m0 = ::GetTickCount();
+        while (static_cast<int>(::GetTickCount() - m0) < 2000) {
+            if (::IsWindowVisible(popup) == FALSE &&
+                findReportPopup(app.pid(), parentTitle) == nullptr) {
+                closedByMenu = true;
+                break;
+            }
+            ::Sleep(50);
+        }
+        INFO("menu click path: " << toUtf8(menuHow));
+        REQUIRE(closedByMenu);
+    }
+    // Re-open the same parent report for the click-away assertions below. The
+    // DEDUP command prepended a new finished row, so resolve the row by display
+    // id on every poll instead of reusing the old index.
+    popup = hoverDisplayIdForPopup(hMain, hList, toWide(parentId), parentTitle,
+                                   app.pid());
     REQUIRE(popup != nullptr);
 
     // AC-19: click-away (the panel owns the wxEVT_LEFT_DOWN binding; the popup

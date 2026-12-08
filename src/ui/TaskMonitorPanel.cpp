@@ -3,8 +3,10 @@
 
 #include <wx/display.h>
 #include <wx/dcclient.h>
+#include <wx/listbase.h>
 #include <wx/popupwin.h>
 #include <wx/statline.h>
+#include <wx/treebase.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -221,6 +223,10 @@ TaskMonitorPanel::TaskMonitorPanel(wxWindow* parent, AppController* controller)
     Bind(wxEVT_TIMER, &TaskMonitorPanel::onDwellTimer, this, kDwellTimerId);
 
     updateButtonStates(task::TaskQueueSnapshot());   // start fully disabled
+
+    // Observe clicks/selections/commands app-wide while the report popup is
+    // open (see FilterEvent).
+    wxEvtHandler::AddFilter(this);
 }
 
 bool TaskMonitorPanel::taskPanelIsTopmost() const {
@@ -274,6 +280,7 @@ bool TaskMonitorPanel::reportPopupAllowed() const {
 
 
 TaskMonitorPanel::~TaskMonitorPanel() {
+    wxEvtHandler::RemoveFilter(this);
     if (dwellTimer_ != nullptr) {
         dwellTimer_->Stop();
         delete dwellTimer_;
@@ -286,6 +293,55 @@ TaskMonitorPanel::~TaskMonitorPanel() {
         reportPopup_->Destroy();
         reportPopup_ = nullptr;
     }
+}
+
+int TaskMonitorPanel::FilterEvent(wxEvent& event) {
+    if (reportPopup_ == nullptr || !reportPopup_->IsShown()) {
+        return Event_Skip;
+    }
+    if (filterDismissing_) return Event_Skip;
+
+    wxWindow* obj = wxDynamicCast(event.GetEventObject(), wxWindow);
+    // Interactions inside the report itself (scroll / select text / wheel)
+    // keep it open; only "elsewhere" dismisses.
+    if (obj != nullptr &&
+        (obj == reportPopup_ || reportPopup_->IsDescendant(obj))) {
+        return Event_Skip;
+    }
+
+    const wxEventType type = event.GetEventType();
+    bool dismiss = false;
+    if (type == wxEVT_LEFT_DOWN || type == wxEVT_RIGHT_DOWN ||
+        type == wxEVT_MIDDLE_DOWN || type == wxEVT_MENU ||
+        type == wxEVT_MENU_OPEN || type == wxEVT_BUTTON ||
+        type == wxEVT_TOOL || type == wxEVT_CHECKBOX ||
+        type == wxEVT_RADIOBUTTON ||
+        type == wxEVT_CHOICE || type == wxEVT_COMBOBOX ||
+        type == wxEVT_TEXT || type == wxEVT_LISTBOX ||
+        type == wxEVT_LISTBOX_DCLICK || type == wxEVT_TREE_SEL_CHANGED ||
+        type == wxEVT_TREE_ITEM_ACTIVATED) {
+        dismiss = true;
+    } else if (type == wxEVT_LIST_ITEM_SELECTED ||
+               type == wxEVT_LIST_ITEM_ACTIVATED) {
+        // The task list re-resolves its selection after every 1 s rebuild; its
+        // programmatic restore must not close a stationary hover.
+        if (obj != pendingList_) dismiss = true;
+    } else if (type == wxEVT_ACTIVATE) {
+        wxActivateEvent& ae = static_cast<wxActivateEvent&>(event);
+        if (ae.GetActive()) {
+            wxTopLevelWindow* top = wxDynamicCast(
+                wxGetTopLevelParent(this), wxTopLevelWindow);
+            // Our own frame (or the popup, whitelisted above) becoming active
+            // is not an outside interaction; a dialog/other window is.
+            if (obj != nullptr && obj != top) dismiss = true;
+        }
+    }
+    if (!dismiss) return Event_Skip;
+
+    filterDismissing_ = true;
+    hideReportPopup();
+    filterDismissing_ = false;
+    return Event_Skip;
 }
 
 void TaskMonitorPanel::setActive(bool active) {

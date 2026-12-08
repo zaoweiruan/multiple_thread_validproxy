@@ -4,7 +4,7 @@
 - **类型**: spec
 - **模块**: `TaskMonitorPanel` / `MainFrame`（底部任务页）
 - **日期**: 2026-12-04
-- **状态**: 📝 implemented（验证见 §5；2026-12-07 追加前台/覆盖门禁，见 §6）
+- **状态**: 📝 implemented（验证见 §5；2026-12-07 追加前台/覆盖门禁，见 §6；2026-12-08 追加跨窗口交互关闭，见 §7）
 - **关联**:
   - `docs/specs/2026-12-02-Spec-TaskReportHoverDwell-v1.0.md`（选中 + 2 s 悬停）
   - `docs/specs/2026-11-24-Spec-TaskReportHover-v1.0.md`（报告浮层原始设计）
@@ -78,6 +78,10 @@
 | E12 | 任务列表被其他应用窗口覆盖（本应用失去前台） | 不弹；已打开浮层在 1 s 刷新内关闭 |
 | E13 | 前台仍是本应用，但列表被 always-on-top 窗口覆盖 | 不弹 |
 | E14 | 配置编辑器（同进程 `wxDialog`）在前台并覆盖任务列表 | 不弹；已打开浮层在 1 s 刷新内关闭（2026-12-07 业主截图） |
+| E15 | 浮层打开时点击订阅列表/代理列表的任一行 | 浮层立即关闭（`wxEVT_LIST_ITEM_SELECTED` 等） |
+| E16 | 浮层打开时打开菜单或执行菜单命令 | 浮层立即关闭（`wxEVT_MENU_OPEN` / `wxEVT_MENU`） |
+| E17 | 浮层打开时点击工具栏/按钮、输入搜索框、激活其它窗口 | 浮层立即关闭（`wxEVT_TOOL`/`wxEVT_BUTTON`/`wxEVT_TEXT`/`wxEVT_ACTIVATE`） |
+| E18 | 在浮层内部滚动/选择文本 | 浮层保持打开（白名单 popup 及其子控件） |
 
 ## 4. 实现
 
@@ -121,3 +125,15 @@
 - 切回「任务」→ 700 ms 内不弹；重新满 2 s 后弹出；
 - 浮层打开时点击另一行 → 浮层立即消失；
 - 浮层打开后等待 2.5 s（跨 2 次 1 s 刷新）→ 浮层仍可见（2026-12-07 回归）。
+
+## 7. 2026-12-08 追加：跨窗口交互立即关闭
+
+问题：浮层打开后，用户点击订阅列表、代理列表、菜单、工具栏、按钮或搜索框时，浮层不立即关闭，要等鼠标离开/1 s 刷新/换页。
+
+实现：`TaskMonitorPanel` 继承 `wxEventFilter`，构造时 `wxEvtHandler::AddFilter(this)`、析构时 `RemoveFilter`。`FilterEvent()` 只在浮层可见时生效：
+
+- 关闭事件：`wxEVT_LEFT/RIGHT/MIDDLE_DOWN`、`wxEVT_MENU`、`wxEVT_MENU_OPEN`、`wxEVT_TOOL`、`wxEVT_BUTTON`、`wxEVT_CHECKBOX`、`wxEVT_RADIOBUTTON`、`wxEVT_CHOICE`、`wxEVT_COMBOBOX`、`wxEVT_TEXT`、`wxEVT_LISTBOX(_DCLICK)`、`wxEVT_TREE_SEL_CHANGED`、`wxEVT_TREE_ITEM_ACTIVATED`、其它列表的 `wxEVT_LIST_ITEM_SELECTED/ACTIVATED`、其它顶层窗口的 `wxEVT_ACTIVATE`。
+- 白名单：事件对象是浮层本身或其子控件（滚动/选择报告文本）时不关闭；任务列表自身的选中事件由既有 `selectedKey_` 逻辑处理（1 s 重建的程序化 `SetItemState` 不得误关）。
+- `filterDismissing_` 防止 `hideReportPopup()` 内产生的重入事件再次触发。
+
+UI 断言：在 `Click-away closes the popup...` 用例中，浮层打开时执行一次真实菜单命令（清洗），断言 2 s 内浮层与同名顶层窗口都消失；随后按显示 id 重新定位行并重新满 2 s 打开，继续原有 click-away/sticky 断言。

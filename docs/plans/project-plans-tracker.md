@@ -17,6 +17,7 @@ updated: 2026-12-04
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-08 | impl | docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md | **报告浮层跨窗口交互关闭** — `TaskMonitorPanel` 继承 `wxEventFilter`：其它列表选中、菜单/菜单命令、工具栏/按钮、搜索框输入、其它顶层窗口激活时立即关闭浮层；浮层内部滚动/选文本白名单；`filterDismissing_` 防重入；UI 断言=浮层打开时执行清洗菜单，2 s 内关闭，再按显示 id 重新定位并复测 click-away |
 | 2026-12-08 | bugfix | docs/bugfix/2026-12-08-Bugfix-ShutdownDwellTimerUseAfterFree-v1.0.md | **Win7 关闭崩溃（0x6B166476 dump）** — 根因=`TaskMonitorPanel` 无析构，`new wxTimer(this,kDwellTimerId)` 未 Stop/delete；面板销毁后 WM_TIMER → `SafelyProcessEvent` 解引用已释放 owner（事件 m_id=7506）；修复=析构清理 timer/pending events/popup；UI 测试 headless 判定；非 UI 71/71、`[autotaskreport]` 3/3、`build-and-test` EXIT 0（343.90 s）；Release `v1.6.3-32-g34d4087-dirty`（`validproxy.exe` 31,509,863 B）未发布 |
 | 2026-12-07 | impl | docs/specs/2026-12-07-Spec-AdoptExistingDbTarget-v1.0.md | **启动时采用程序目录下同名可用库** — `PromptCreate` 被 `mayCreateAt` 拒绝后先调 `existingUsableTarget`；目标已是 `Ok` 库则静默采用+改写配置，不创建/覆盖；无关文件、重解析点仍拒绝；新增 `DatabaseBootstrapTest` 3 例；非 UI 71/71、`build-and-test` EXIT 0（343.90 s） |
 | 2026-12-07 | bugfix | docs/bugfix/2026-12-07-Bugfix-ReportPopupRefreshClose-v1.0.md | **主界面 1 s 刷新关闭报告浮层** — 同进程的 popup/悬浮窗被前台看门狗误判为其他应用；修复=前台按进程判断 + WindowFromPoint 覆盖探测（排除浮层自身），headless 无前台时走探测；新增 2.5 s 刷新保持断言；验证=悬停/自动 3 连跑、UI 18/18、build-and-test EXIT 0（246.20 s） |
