@@ -1,8 +1,8 @@
 # 开发流程规范 (Development Process Rules)
 
-> 版本: v1.5
+> 版本: v1.6
 > 创建日期: 2026-05-11
-> 最后更新: 2026-12-08（v1.5 新增规则 7「UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试」；
+> 最后更新: 2026-12-08（v1.6 新增「UI 失败分诊与根因隔离」；v1.5 新增规则 7「UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试」；
 > v1.4 新增规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」；
 > v1.3 新增「只使用环境中的 DLL，禁止复制依赖 DLL」核心规则；
 v1.2 新增「非本会话源码变更不得修改」「库表 Schema 变更基准」「高危数据重建命令」三条核心规则）
@@ -327,12 +327,34 @@ supersedes: (可选) ["被替代的文档名"]
 3. 交付前 `.\scripts\build-and-test.bat` 必须 **ALL TESTS PASSED**（exit 0）
 4. 失败按 **A业务 / B框架 / C用例 / D环境** 四分类处置；B 类（框架级）累计 ≥3 次停止修复并升级评审；**严禁削弱或删除断言使测试通过**
 
+### UI 失败分诊与根因隔离（强制）
+
+> 背景：2026-12-08 的 Win7 关闭崩溃排查中，UI 套件在 headless 桌面上的随机失败（窗口被最小化、`GetCursorPos` 返回 0,0）与真实崩溃无关，却一度占用主要时间。规则如下。
+
+1. **UI 套件不是根因判据**：排查崩溃/异常时，先用 dump、日志、单元测试和**单个**相关用例取证；不得用整套 UI 的随机红/绿来推断产品是否回归。
+2. **先证明“是不是产品问题”再改产品代码**：单个失败用例按固定顺序 + 固定种子连跑 3 次：
+   - `UITests.exe "<用例名>" --order decl --rng-seed 1`
+   - 3 次中出现任意一次通过且未改代码 → 判 **flaky（B/D）**，只记录环境指纹，**禁止**据此修改业务代码。
+   - 3 次都在**同一断言、同一状态**失败 → 才是产品 bug 候选，进入正常根因流程。
+   - 单跑通过、套件内失败 → **测试隔离/状态泄漏（C）**，修夹具或清理顺序，不动产品。
+   - 仅 Release 出现 → Release 专属（链接/优化），按规则 7 的例外处理。
+3. **必须记录环境指纹**（失败时写入交付说明或 `test-results/ui-artifacts/`）：
+   - 用例名、Catch2 顺序/种子、执行时刻；
+   - 目标进程 pid、`IsIconic` / `IsWindowVisible`、`GetForegroundWindow`、`GetCursorPos`、`WindowFromPoint` 归属 pid；
+   - 被测 exe 的路径、大小、mtime、SHA-256（或 PE 时间戳/校验和）；
+   - 应用日志中同一时刻的 `gate fail` / 窗口事件。
+4. **flaky 预算**：同一用例一周内 flaky ≥3 次，停止该用例上的功能开发，先修夹具/环境（B/C/D），并登记到 `docs/plans/project-plans-tracker.md`。
+5. **时间盒**：单个 UI 失败的分诊上限 15 分钟；超时则判 flaky、留证、继续根因工作，交付时再用 `build-and-test.bat` 的 `--repeat until-pass:2` 与单例复验处理。
+6. **禁止“改产品迁就测试”**：除非已证明产品级根因（稳定复现 + 状态/日志/代码链路自洽），否则不得为让 UI 变绿而改业务逻辑或弱化断言。
+7. **排查期间冻结门禁**：根因排查阶段不反复跑全量 UI；代码稳定后只在交付前跑一次 Debug 门禁（规则 7）。
+8. **二进制身份先核对**：任何 dump/崩溃符号化前，先核对 PE 时间戳、校验和、ImageSize 或 SHA-256 与目标 exe 一致；`bin/` 可能被 Debug 构建覆盖，不能默认它就是崩溃时的镜像。
+
 ### 数据隔离红线
 
 - 测试只允许触碰 `test/ui-sandbox/`；**严禁读写 `bin/worker/guindb.db` 与 `test/guindb.db`**
 - **调试/修复验证一律使用 `bin/` 下的最新构建产物**；`bin/worker/validproxy.exe` 为陈旧副本（非构建输出），禁止作为调试、验证或复现对象（2026-09-11 AppHang 排查教训：曾误将 bin/worker 陈旧副本纳入排查范围）
 - GUI 以真实 `bin\validproxy.exe -c <沙箱配置>` 启动；测试进程只依赖 Win32/UIA/COM，不链接 wxWidgets
-- 失败产物（PNG 截图 + UTF-8 控件树 dump）自动输出至 `test-results/ui-artifacts/`
+- 失败产物（PNG 截图 + UTF-8 控件树 dump + `.env.txt` 环境指纹：目标 exe 的 PE 时间戳/校验和/ImageSize、前台窗口、光标与 `WindowFromPoint`、目标进程全部顶层窗口的 visible/iconic/rect）自动输出至 `test-results/ui-artifacts/`
 
 ### 已知限制（二期）
 

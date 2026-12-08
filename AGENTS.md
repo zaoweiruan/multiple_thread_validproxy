@@ -212,6 +212,7 @@ ctest --test-dir build-msvcrt-win32-debug -V
 
 - UI 相关变更交付前，执行 `scripts/build-and-test.bat`，并确认相关 UI 自动化验收通过。
 - UI 自动化**只在 Debug 构建验收一次**；Debug 门禁通过后，Release 构建后不得再跑 UI 测试或做 Release UI 冒烟。Release 只验证构建、`package-win7-release.ps1` 和 `validproxy-cli.exe -v`（详见 `docs/DEV-PROCESS.md` 规则 7）。
+- UI 自动化失败必须先分诊：单用例 `--order decl --rng-seed 1` 连跑 3 次并记录环境指纹；出现任意一次通过即判 flaky，**不得据此修改业务代码或弱化断言**；仅稳定同断言失败才进入根因流程（详见 `docs/DEV-PROCESS.md`「UI 失败分诊与根因隔离」）。
 - ASAN、覆盖率和静态分析使用项目既有配置与脚本，不自行假设工具链支持情况。
 - 局部测试不能称为全量回归。
 - 静态分析或 CLion 检查不能称为构建、CTest 或 UI 验收。
