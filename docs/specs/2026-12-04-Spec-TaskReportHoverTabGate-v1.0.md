@@ -137,3 +137,14 @@
 - `filterDismissing_` 防止 `hideReportPopup()` 内产生的重入事件再次触发。
 
 UI 断言：在 `Click-away closes the popup...` 用例中，浮层打开时执行一次真实菜单命令（清洗），断言 2 s 内浮层与同名顶层窗口都消失；随后按显示 id 重新定位行并重新满 2 s 打开，继续原有 click-away/sticky 断言。
+
+验证：
+
+| 项目 | 结果 |
+|---|---|
+| `Click-away...` 新断言 | 单用例 3/3 通过 |
+| `[taskreporthover]` | 2/2 通过 |
+| `[autotaskreport]` | 套件 2/3；其中 1 次在“未选中悬停不弹”处 flaky，单用例 5/5 通过（按 DEV-PROCESS 分诊判 D 环境，不作为回归） |
+| 非 UI | 71/71（200.43 s） |
+| `scripts/build-and-test.bat` | EXIT 0 / ALL TESTS PASSED（302.38 s） |
+| Release（未发布，按规则 7 不跑 Release UI） | `v1.6.3-36-g16d0202-dirty`；`validproxy.exe` 31,513,043 B `0C69C5B9…AEAF0`；`validproxy-cli.exe` 10,026,898 B `EF5B9B21…6618F` |
