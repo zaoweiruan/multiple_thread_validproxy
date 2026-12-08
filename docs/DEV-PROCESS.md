@@ -1,8 +1,9 @@
 # 开发流程规范 (Development Process Rules)
 
-> 版本: v1.4  
-> 创建日期: 2026-05-11  
-> 最后更新: 2026-12-02（v1.4 新增规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」；
+> 版本: v1.5
+> 创建日期: 2026-05-11
+> 最后更新: 2026-12-08（v1.5 新增规则 7「UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试」；
+> v1.4 新增规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」；
 > v1.3 新增「只使用环境中的 DLL，禁止复制依赖 DLL」核心规则；
 v1.2 新增「非本会话源码变更不得修改」「库表 Schema 变更基准」「高危数据重建命令」三条核心规则）
 
@@ -164,6 +165,29 @@ E:\eclipse_workspace\multiple_thread_validproxy\scripts\sync_db_schema.sql
 **原因**：全静态 EXE 只依赖系统 DLL，可直接在无 MinGW 运行时、无 UCRT 更新的
 Windows 7 SP1 上运行；同时避免 CRT 混用（UCRT/MSVCRT、不同 GCC 版本）导致的
 `0xC0000374` 堆损坏（2026-12-01 Catch2/wx 事故）。
+
+---
+
+### **规则 7：UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试**
+
+**规范**：
+- UI 自动化（`scripts\build-and-test.bat` / `ctest -R "^UI_"`）**只对 Debug 构建
+  （`build-msvcrt-win32-debug`）执行一次**；该门禁 GREEN（exit 0）即视为 UI 验收通过。
+- 随后构建 Release（`cmake --preset release`）**不得再跑 UI 测试**，也不得用
+  `ctest --test-dir build-msvcrt-win32-release -R "^UI_"` 做“Release 冒烟”。
+- Release 的验证口径只有：
+  1. 构建 EXIT 0；
+  2. `scripts\package-win7-release.ps1` EXIT 0（全静态 / 导入表校验）；
+  3. `bin\validproxy-cli.exe -v`（版本、commit、`Runtime ABI: msvcrt`）；
+  4. 有需要时由业主在目标 Win7 实机做人工冒烟。
+- 原因：UI 自动化启动真实 GUI 进程 + UIA + 固定 sleep，单轮约 4-6 分钟；Release
+  与 Debug 的 UI 行为差异不在断言覆盖范围内（断言只测业务/交互门禁），重复执行
+  只增加时间与 headless 桌面抖动风险，不增加有效信息。
+- 例外：仅当 **Release 专属问题**（如全静态链接、优化级别导致的 UI 崩溃）被怀疑
+  时，才允许针对单个失败用例手动跑一次 Release，并在交付说明中标注为“例外”。
+
+**适用范围**：`scripts\build-and-test.bat`、`scripts\test-ui.bat`、发布流程、
+AI 交付验证清单。
 
 ---
 

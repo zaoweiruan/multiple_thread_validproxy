@@ -1,6 +1,9 @@
 @echo off
 setlocal EnableDelayedExpansion
 cd /d "%~dp0.."
+rem Scope: Debug UI acceptance only (build-msvcrt-win32-debug).
+rem Once this gate is GREEN, do NOT re-run UI tests after the Release build
+rem (docs/DEV-PROCESS.md rule 7). Release verifies build + package + -v only.
 echo ========================================
 echo  wxWidgets UI Test
 echo ========================================

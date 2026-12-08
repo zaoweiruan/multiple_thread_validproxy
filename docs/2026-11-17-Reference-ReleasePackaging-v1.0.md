@@ -74,9 +74,11 @@ gh release view v1.6.2 --json assets
 
 ## 4. 验收清单
 
+- [ ] **UI 自动化已在 Debug 构建跑过一次且 ALL TESTS PASSED**；Release 构建后**不重复跑 UI 测试**（`docs/DEV-PROCESS.md` 规则 7）。
 - [ ] `bin/validproxy.exe` 导入表**无** `libwinpthread-1.dll` / `libstdc++-6.dll` / `libgcc_s_seh-1.dll` / `wx*.dll`。
 - [ ] `scripts/check-win7-deps.ps1` 返回 0。
 - [ ] `scripts/package-win7-release.ps1` 返回 0 且不生成任何 zip。
+- [ ] `bin\validproxy-cli.exe -v` 显示正确的 `Git commit`、`Runtime ABI: msvcrt (MSVCRT)`，且无 `-dirty`。
 - [ ] 远端**只有两个资产**：`validproxy.exe`（30 MB 级）与 `validproxy-cli.exe`（9 MB 级）。
 - [ ] 发布说明中「包内容」描述与本规范一致（仅两个独立 EXE，无压缩包）。
 
