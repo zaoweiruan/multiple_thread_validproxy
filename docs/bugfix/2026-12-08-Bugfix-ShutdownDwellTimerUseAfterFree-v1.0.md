@@ -127,9 +127,13 @@ TaskMonitorPanel::~TaskMonitorPanel() {
 | dump 符号化 | 调用链 `wxTimerWndProc → wxTimerImpl::SendEvent → SafelyProcessEvent`，timer id 7506 = `kDwellTimerId`，owner = 被释放的面板 |
 | 旧 Release（`dd51902`）跑 `[autotaskreport]` | 1 次通过、无新 dump（该套件在浮层出现后 timer 已 Stop，未覆盖“armed at close”时序） |
 | 修复后 `[autotaskreport]` 连跑 3 次 | 3/3 通过 |
-| 非 UI 全量 | 71/71 |
-| `scripts/build-and-test.bat` | EXIT 0（ALL TESTS PASSED） |
+| 非 UI 全量 | 71/71（143.39 s） |
+| `scripts/build-and-test.bat` | EXIT 0 / ALL TESTS PASSED（343.90 s） |
+| Release 冒烟（`UI_TASKREPORTHOVER` + `UI_AUTOTASKREPORT`） | 3/3 通过（102.03 s） |
 | 说明 | 关闭时序的自动化回归不稳定（是否在退出前恰好投递 `WM_TIMER`），以 dump 符号化 + 代码修复为准；建议在 Win7 实机复测关闭 |
+
+Release（未发布）：`v1.6.3-32-g34d4087-dirty`，`validproxy.exe` 31,509,863 B
+sha256 `5356BFF4…BD79A`；`validproxy-cli.exe` 10,026,898 B sha256 `1151D455…3B210`。
 
 ## 7. 关联
 

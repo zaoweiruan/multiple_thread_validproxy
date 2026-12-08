@@ -56,4 +56,6 @@ a usable database already exists at Z:\validproxy\guiNDB1.db
 ## 5. 验证
 
 - `DatabaseBootstrapTest`：新增 3 例通过；
-- 非 UI 全量、`scripts/build-and-test.bat` 见交付记录。
+- 非 UI 全量 **71/71**（143.39 s）；`scripts/build-and-test.bat` **EXIT 0**（343.90 s）；
+- Release `v1.6.3-32-g34d4087-dirty`：`validproxy.exe` 31,509,863 B
+  `5356BFF4…BD79A`；`validproxy-cli.exe` 10,026,898 B `1151D455…3B210`（未发布）。
