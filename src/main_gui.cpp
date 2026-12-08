@@ -252,6 +252,33 @@ bool bootstrapDatabase(const std::string& exeDir, const std::string& configPath,
                 std::string gateError;
                 if (!service::DatabaseBootstrap::mayCreateAt(exeDir, dbPath, target,
                                                              gateError)) {
+                    // 2026-12-07: the configured path is unusable, but the
+                    // executable directory already holds a same-named USABLE
+                    // database (e.g. config points at another volume). Adopt it
+                    // silently instead of failing with the raw gate error.
+                    std::string adoptTarget;
+                    std::string adoptError;
+                    if (service::DatabaseBootstrap::existingUsableTarget(
+                                exeDir, dbPath, adoptTarget, adoptError)) {
+                        if (adoptTarget != dbPath) {
+                            std::string rewriteError;
+                            if (!rewriteConfigPaths(configPath, dbPath, adoptTarget,
+                                                    rewriteError)) {
+                                Logger::write(
+                                        "database bootstrap: config rewrite failed: " +
+                                                rewriteError,
+                                        LogLevel::WARN);
+                            }
+                        }
+                        appConfig.database_path = adoptTarget;
+                        Logger::write(
+                                "database bootstrap: adopted existing usable database " +
+                                        utils::toWindowsPath(adoptTarget) +
+                                        " (ignored unusable path " +
+                                        utils::toWindowsPath(dbPath) + ")",
+                                LogLevel::REPORT);
+                        continue;
+                    }
                     showError(i18n::wf(i18n::StrId::Startup_CreateRefused,
                                               { utf8ToWide(gateError) }),
                               i18n::w(i18n::StrId::Startup_Title_CreateDatabase));

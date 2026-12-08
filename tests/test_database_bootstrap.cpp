@@ -539,6 +539,48 @@ TEST(DatabaseBootstrapTest, AutoCreateRefusesToAdoptExistingDatabase) {
     EXPECT_FALSE(error.empty());
 }
 
+TEST(DatabaseBootstrapTest, ExistingUsableTargetAdoptsSameNamedDatabase) {
+    TempDir dir;
+    const std::string exeDir = dir.path().string();
+    // Config points at another volume, but exeDir already holds the same-named
+    // usable database (owner report 2026-12-07: Z:\validproxy\guiNDB1.db).
+    const std::string configured = "C:/validproxy/guiNDB1.db";
+    const std::string existing = exeDir + "/guiNDB1.db";
+    std::string scratch;
+    ASSERT_TRUE(service::DatabaseBootstrap::create(existing, scratch));
+
+    std::string target;
+    std::string error;
+    EXPECT_TRUE(service::DatabaseBootstrap::existingUsableTarget(
+            exeDir, configured, target, error)) << error;
+    EXPECT_EQ(target, (fs::path(exeDir) / "guiNDB1.db").string());
+    EXPECT_TRUE(error.empty());
+}
+
+TEST(DatabaseBootstrapTest, ExistingUsableTargetRejectsMissingTarget) {
+    TempDir dir;
+    const std::string exeDir = dir.path().string();
+
+    std::string target;
+    std::string error;
+    EXPECT_FALSE(service::DatabaseBootstrap::existingUsableTarget(
+            exeDir, "C:/validproxy/guiNDB1.db", target, error));
+    EXPECT_TRUE(target.empty());
+}
+
+TEST(DatabaseBootstrapTest, ExistingUsableTargetRejectsUnrelatedFile) {
+    TempDir dir;
+    const std::string exeDir = dir.path().string();
+    writeFile(exeDir + "/guiNDB1.db", "not a database at all");
+
+    std::string target;
+    std::string error;
+    EXPECT_FALSE(service::DatabaseBootstrap::existingUsableTarget(
+            exeDir, "C:/validproxy/guiNDB1.db", target, error));
+    EXPECT_TRUE(target.empty());
+    EXPECT_FALSE(error.empty());
+}
+
 TEST(DatabaseBootstrapTest, MayCreateAtAllowsFreshTarget) {
     TempDir dir;
     const std::string exeDir = dir.path().string();

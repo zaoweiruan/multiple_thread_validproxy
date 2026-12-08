@@ -546,6 +546,28 @@ bool DatabaseBootstrap::mayCreateAt(const std::string& exeDir,
     }
 }
 
+bool DatabaseBootstrap::existingUsableTarget(const std::string& exeDir,
+                                             const std::string& configuredPath,
+                                             std::string& target, std::string& error) {
+    error.clear();
+    target.clear();
+
+    // Reuse mayCreateAt for the safety rules (exeDir/reparse/escape/name).
+    // It returns false both for "unsafe" and for "a usable DB is already
+    // there", so the verdict is decided by re-inspecting the derived path.
+    std::string candidate;
+    std::string gateError;
+    if (mayCreateAt(exeDir, configuredPath, candidate, gateError)) {
+        return false;   // missing/empty: creation is the right action
+    }
+    if (candidate.empty() || inspect(candidate).probe != DbProbe::Ok) {
+        error = gateError;
+        return false;
+    }
+    target = candidate;
+    return true;
+}
+
 namespace {
 
 // Move <path>-wal / <path>-shm next to the backup. These bytes are the user's

@@ -91,6 +91,15 @@ public:
     static bool mayCreateAt(const std::string& exeDir, const std::string& configuredPath,
                             std::string& target, std::string& error);
 
+    // Adopt instead of create (2026-12-07): true when the derived target is
+    // ALREADY a usable database and can be used as-is. Nothing is created or
+    // modified; the caller rewrites config.database.path and continues. This
+    // covers a config that points at another volume while the executable
+    // directory already holds the same-named usable database.
+    static bool existingUsableTarget(const std::string& exeDir,
+                                     const std::string& configuredPath,
+                                     std::string& target, std::string& error);
+
     // Rename to <path>.bak.<yyyyMMdd-HHmmss>, and move any -wal/-shm siblings to
     // <backup>-wal / <backup>-shm so a not-yet-checkpointed WAL is preserved.
     // Across volumes: copy to <path>.bak.<ts>.partial, verify, then rename.

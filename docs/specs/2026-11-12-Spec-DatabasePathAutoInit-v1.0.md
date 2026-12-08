@@ -351,7 +351,7 @@ db = dbService.open(dbPath, OpenMode::ReadWriteExisting)
 
 弹窗必须同时显示「当前配置路径」与「将创建到」两个绝对路径；配置指向目录（`MissingDirectory`）时这条差异尤其关键 —— 用户要能看出库不会再落在他指定的那个目录里。
 
-**采用既有可用库的分支**：当 `target != dbPath` 且 `inspect(target) == Ok`，说明 exe 目录下已有一个可用库（例如上次重装/换盘留下的）。此时直接采用它、跳过 `create()`，但必须写 `REPORT` 日志说明「已存在可用库 <target>，采用之」，并把它显示在成功弹窗里 —— 不能静默换库。
+**采用既有可用库的分支**：当 `target != dbPath` 且 `inspect(target) == Ok`，说明 exe 目录下已有一个可用库（例如上次重装/换盘留下的）。此时直接采用它、跳过 `create()`，写 `REPORT` 日志说明「已存在可用库 <target>，采用之」。**2026-12-07 更新**：按静默启动决策不再显示成功弹窗，也不要求用户确认换库；实现见 `docs/specs/2026-12-07-Spec-AdoptExistingDbTarget-v1.0.md`。
 
 **启动期反馈**：`backupFile()` + `create()` + `quick_check` 期间必须有一个**可见**的进度提示 —— 仅 `SetCursor(IDC_WAIT)` 在 162 MB 库上可能持续数秒而毫无反馈，用户会以为卡死并强杀进程，正好落在备份/建库的危险窗口里。做法：用裸 Win32 建一个极简 `WS_POPUP | WS_BORDER` 窗口（一行静态文本，随阶段更新为「校验中…」/「备份中…」/「建库中…」），`wxEntry` 前 `DestroyWindow`。**不要**用 wxWidgets 窗口 —— `wxEntry` 之前 wx 尚未初始化（`main_gui.cpp` 现有 115/126 行用的就是 Win32 `MessageBoxA`，不是 `wxMessageBox`）。
 
