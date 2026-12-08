@@ -28,6 +28,11 @@ class wxPopupTransientWindow;
 class TaskMonitorPanel : public wxPanel {
 public:
     TaskMonitorPanel(wxWindow* parent, AppController* controller);
+    // The dwell timer is a wxEvtHandler owned by this panel. Without this
+    // destructor it is never stopped or deleted, so a WM_TIMER delivered
+    // after the panel is freed calls SafelyProcessEvent on a dangling owner
+    // (crash 2026-12-07 15:55:24; dump v1.6.3-29-gdd51902).
+    ~TaskMonitorPanel() override;
 
     // Called by MainFrame on page switches; true right before refreshNow().
     // Deactivation must cancel the dwell and close any open report popup:
