@@ -81,30 +81,32 @@ function(get_git_version)
             set(DIRTY_SUFFIX "-dirty")
         endif()
 
+        # ---------- commit hash (always useful, even exactly on a tag) ----------
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE SHORT_HASH
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+
         # ---------- 构造 VERSION_TAG ----------
         if(REV_COUNT EQUAL 0 AND IS_DIRTY EQUAL 0)
             # 场景 1: 正好在 tag 上，干净
             set(VERSION_TAG "${LATEST_TAG}")
-            set(VERSION_COMMIT "")
+            set(VERSION_COMMIT "${SHORT_HASH}")
             set(VERSION_DIRTY "0")
             set(VERSION_AHEAD "0")
 
         elseif(REV_COUNT EQUAL 0 AND IS_DIRTY EQUAL 1)
             # 场景 2: 在 tag 上但有未提交修改
             set(VERSION_TAG "${LATEST_TAG}${DIRTY_SUFFIX}")
-            set(VERSION_COMMIT "")
+            set(VERSION_COMMIT "${SHORT_HASH}")
             set(VERSION_DIRTY "1")
             set(VERSION_AHEAD "0")
 
         else()
             # 场景 3: tag 之后有提交
-            execute_process(
-                COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
-                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-                OUTPUT_VARIABLE SHORT_HASH
-                OUTPUT_STRIP_TRAILING_WHITESPACE
-                ERROR_QUIET
-            )
             set(VERSION_TAG "${LATEST_TAG}-${REV_COUNT}-g${SHORT_HASH}${DIRTY_SUFFIX}")
             set(VERSION_COMMIT "${SHORT_HASH}")
             set(VERSION_DIRTY "${IS_DIRTY}")
