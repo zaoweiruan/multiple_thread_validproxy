@@ -149,7 +149,7 @@ UI 断言：在 `Click-away closes the popup...` 用例中，浮层打开时执�
 | `[autotaskreport]` | 套件 2/3；其中 1 次在“未选中悬停不弹”处 flaky，单用例 5/5 通过（按 DEV-PROCESS 分诊判 D 环境，不作为回归） |
 | 非 UI | 71/71（114.52 s） |
 | `scripts/build-and-test.bat` | EXIT 0 / ALL TESTS PASSED（316.14 s） |
-| Release（未发布，按规则 7 不跑 Release UI） | `v1.6.3-36-g16d0202-dirty`；`validproxy.exe` 31,513,043 B `0C69C5B9…AEAF0`；`validproxy-cli.exe` 10,026,898 B `EF5B9B21…6618F` |
+| Release（未发布，按规则 7 不跑 Release UI） | `v1.6.3-38-g0b368e8-dirty`；`validproxy.exe` 31,514,067 B `F81DB8F7…C28456`；`validproxy-cli.exe` 10,026,898 B `BCBE968B…BE1` |
 
 ### 7.1 2026-12-09：位置改为记录上方
 
