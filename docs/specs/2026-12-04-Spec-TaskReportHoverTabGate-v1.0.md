@@ -82,6 +82,8 @@
 | E16 | 浮层打开时打开菜单或执行菜单命令 | 浮层立即关闭（`wxEVT_MENU_OPEN` / `wxEVT_MENU`） |
 | E17 | 浮层打开时点击工具栏/按钮、输入搜索框、激活其它窗口 | 浮层立即关闭（`wxEVT_TOOL`/`wxEVT_BUTTON`/`wxEVT_TEXT`/`wxEVT_ACTIVATE`） |
 | E18 | 在浮层内部滚动/选择文本 | 浮层保持打开（白名单 popup 及其子控件） |
+| E19 | 浮层打开时选中记录在列表中部 | 浮层底边在记录上边之上（间隙 6 px），不遮挡记录 |
+| E20 | 记录靠近屏幕顶部、上方放不下 | 浮层改放到记录下方；仍不得与记录矩形相交 |
 
 ## 4. 实现
 
@@ -145,6 +147,13 @@ UI 断言：在 `Click-away closes the popup...` 用例中，浮层打开时执�
 | `Click-away...` 新断言 | 单用例 3/3 通过 |
 | `[taskreporthover]` | 2/2 通过 |
 | `[autotaskreport]` | 套件 2/3；其中 1 次在“未选中悬停不弹”处 flaky，单用例 5/5 通过（按 DEV-PROCESS 分诊判 D 环境，不作为回归） |
-| 非 UI | 71/71（200.43 s） |
-| `scripts/build-and-test.bat` | EXIT 0 / ALL TESTS PASSED（302.38 s） |
+| 非 UI | 71/71（114.52 s） |
+| `scripts/build-and-test.bat` | EXIT 0 / ALL TESTS PASSED（316.14 s） |
 | Release（未发布，按规则 7 不跑 Release UI） | `v1.6.3-36-g16d0202-dirty`；`validproxy.exe` 31,513,043 B `0C69C5B9…AEAF0`；`validproxy-cli.exe` 10,026,898 B `EF5B9B21…6618F` |
+
+### 7.1 2026-12-09：位置改为记录上方
+
+- 浮层底边 = 选定记录上边 - 6 px（`kPopupRowGap`）；水平左对齐记录并 clamp 到工作区。
+- 工作区上方放不下时（记录靠顶 / 浮层较高），改放到记录下边 + 6 px；两种位置都不得与记录矩形相交。
+- 位置使用 `pendingList_->GetItemRect(hoveredRow_, LVIR_BOUNDS)` → `ClientToScreen` 的真实记录矩形，不再用“光标 + 8 px”锚点。
+- UI 断言：`UI_TASKREPORTHOVER` 读取 popup 与记录矩形的屏幕坐标，要求 `popup.bottom <= row.top`（连跑 3/3）。

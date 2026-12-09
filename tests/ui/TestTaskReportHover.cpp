@@ -369,6 +369,13 @@ TEST_CASE("Hover finished task row shows report popup", "[taskreporthover]") {
          << pr.right << "," << pr.bottom << ")");
     REQUIRE((pr.left > 0 && pr.top > 0));
     REQUIRE(((pr.right - pr.left) > 0 && (pr.bottom - pr.top) > 0));
+    // 2026-12-09: the popup is placed ABOVE the hovered record (below only when
+    // there is no room above); it must not cover the record the user reads.
+    RECT rowBounds{};
+    REQUIRE(listRowBoundsScreen(hList, finishedRow, &rowBounds));
+    INFO("row rect=(" << rowBounds.left << "," << rowBounds.top << ","
+         << rowBounds.right << "," << rowBounds.bottom << ")");
+    REQUIRE(pr.bottom <= rowBounds.top);
     // The popup adapts to the report content: a short DEDUP report (5 header
     // lines + statistics) must be SHORTER than the old fixed 420px height.
     INFO("popup size=" << (pr.right - pr.left) << "x" << (pr.bottom - pr.top));

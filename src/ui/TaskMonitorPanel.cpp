@@ -46,8 +46,8 @@ const int kPopupMinHeight = 120;
 const int kPopupMaxWorkAreaPercentX = 90;
 const int kPopupMaxWorkAreaPercentY = 80;
 
-// Popup anchor offset from the trigger point (cursor / focused row).
-const int kPopupAnchorOffset = 8;
+// Gap between the popup and the hovered row (above or below it).
+const int kPopupRowGap = 6;
 
 // 2026-12-02: signature of every field the LIST ROWS render (plus order).
 // The 1 s refresh used to DeleteAllItems unconditionally, which reset scroll
@@ -1256,20 +1256,42 @@ void TaskMonitorPanel::showReportPopup(const std::string& reportKey,
     if (height > wa.GetHeight()) height = wa.GetHeight();
     reportPopup_->SetSize(width, height);
 
-    // Position: anchor at the trigger point + offset, clamped into the work
-    // area. SetSize BEFORE Position so GetSize() drives the clamp (Position
-    // itself only knows the display geometry, not the work area).
-    wxPoint pt(screenPt.x + kPopupAnchorOffset, screenPt.y + kPopupAnchorOffset);
+    // Position: ABOVE the selected row (2026-12-09) so the popup never covers
+    // the record being read. Anchor the popup bottom just above the row; if
+    // the work area has no room above (row near the top / tall popup), fall
+    // back to just below the row so it still does not overlap.
     const wxSize sz = reportPopup_->GetSize();
-    const int maxX = wa.GetRight() - sz.GetWidth();
-    const int maxY = wa.GetBottom() - sz.GetHeight();
-    if (pt.x > maxX) pt.x = maxX;
-    if (pt.y > maxY) pt.y = maxY;
-    if (pt.x < wa.GetLeft()) pt.x = wa.GetLeft();
-    if (pt.y < wa.GetTop()) pt.y = wa.GetTop();
+    wxRect rowRect;
+    wxPoint rowTopLeft = screenPt;
+    wxSize rowSize(sz.GetWidth(), 20);
+    if (hoveredRow_ >= 0 &&
+        hoveredRow_ < static_cast<long>(pendingIds_.size()) &&
+        pendingList_->GetItemRect(hoveredRow_, rowRect, wxLIST_RECT_BOUNDS)) {
+        const wxPoint tl = pendingList_->ClientToScreen(rowRect.GetTopLeft());
+        const wxPoint br = pendingList_->ClientToScreen(rowRect.GetBottomRight());
+        rowTopLeft = tl;
+        rowSize = wxSize(br.x - tl.x, br.y - tl.y);
+    }
+    const wxRect screenRow(rowTopLeft, rowSize);
+
+    const auto clampToWorkArea = [&wa, &sz](wxPoint p) -> wxPoint {
+        if (p.x > wa.GetRight() - sz.GetWidth()) p.x = wa.GetRight() - sz.GetWidth();
+        if (p.y > wa.GetBottom() - sz.GetHeight()) p.y = wa.GetBottom() - sz.GetHeight();
+        if (p.x < wa.GetLeft()) p.x = wa.GetLeft();
+        if (p.y < wa.GetTop()) p.y = wa.GetTop();
+        return p;
+    };
+
+    wxPoint pt = clampToWorkArea(wxPoint(screenRow.x,
+                                        screenRow.y - sz.GetHeight() - kPopupRowGap));
+    if (wxRect(pt, sz).Intersects(screenRow)) {
+        // No room above: put it below the row instead of covering it.
+        const wxPoint below = clampToWorkArea(wxPoint(
+            screenRow.x, screenRow.y + screenRow.height + kPopupRowGap));
+        if (!wxRect(below, sz).Intersects(screenRow)) pt = below;
+    }
     // Position takes ptOrigin + size; size is an ANCHOR OFFSET, NOT the popup
-    // size — wxSize(0,0) puts the top-left at pt (cursor+8) so the popup opens
-    // below/right of the anchor, with clamping driven by GetSize().
+    // size — wxSize(0,0) puts the top-left at pt.
     reportPopup_->Position(pt, wxSize(0, 0));
     reportPopup_->Popup();
 }

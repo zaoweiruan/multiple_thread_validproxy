@@ -1,4 +1,4 @@
-updated: 2026-12-08
+updated: 2026-12-09
 title: "docs: project document index"
 type: meta
 status: maintained
@@ -251,7 +251,7 @@ esolveChainPort 链式取用第一个非零值，erdict=NotChecked；D2 判定�
 | 87 | [`docs/specs/2026-12-07-Spec-UpdateReportProxyTotals-v1.0.md`](./specs/2026-12-07-Spec-UpdateReportProxyTotals-v1.0.md) | **订阅更新报告新增代理计数 v1.0** — 报告增加 `parsedProxies: N \| insertedProxies: N`；`TaskStats` 新增 `profilesParsed/profilesInserted`（`addStats` 累加），`ProfileWriteStats.parsed`；`run/runSingle` 成功分支累计，重试不重复；非更新任务不输出；验证=报告/统计/导入单测通过 | 📝 implemented | 2026-12-07 |
 | 86 | [`docs/specs/2026-12-07-Spec-SilentStartupDbConfig-v1.0.md`](./specs/2026-12-07-Spec-SilentStartupDbConfig-v1.0.md) | **启动空库创建 / 配置下载静默自动 v1.0** — 去掉 `PromptCreate`/`PromptRebuild`/`PromptRecover` 的 `askYesNo` 及创建/重建/恢复成功信息框，直接建库/备份重建/恢复并只写日志；云端 pull 结果改为状态栏+日志，push 保留确认/结果框；失败仍弹错误；验证=Debug 构建 0、UI_MAINWINDOW/UI_MENUACTION/UI_POPUPGUARD 3/3 | 📝 implemented | 2026-12-07 |
 | 85 | [`docs/specs/2026-12-04-Spec-TaskReportTargetName-v1.0.md`](./specs/2026-12-04-Spec-TaskReportTargetName-v1.0.md) | **任务报告 target 显示订阅名称 v1.0** — 报告 `type:` 行原输出 `targetId: 5015965712808616078`，改为 `target: <Subitem.Remarks>`；名称解析失败/空/非订阅目标回退 `targetId`，报告服务不访问 DB，由 `AppController` sink 经 `getSubscriptionRemarks` 解析；自动任务步骤不变；验证=`TaskReportServiceTest` 21/21、非 UI 71/71 | 📝 implemented | 2026-12-04 |
-| 84 | [`docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md`](./specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md) | **任务报告浮层门禁：任务页 + 记录选中 + 窗口停留 2 秒 v1.0** — 原实现只校验选中+dwell，切到「任务进度/日志」后仍可能弹；改为 `setActive(false)` 立即取消计时/关闭旧浮层，`reportPopupAllowed()=active_ && IsShown()`（不用 `IsShownOnScreen`），dwell 归属选中行且窗口内移动不重置，切页/选中变化/离开窗口任一变化即取消；新增切页/选中变化 UI 断言；**2026-12-08 追加** `wxEventFilter`：其它列表选中/菜单/工具栏/按钮/搜索框/其它窗口激活立即关闭浮层（浮层内部白名单），并新增菜单关闭断言 | 📝 implemented | 2026-12-04 |
+| 84 | [`docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md`](./specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md) | **任务报告浮层门禁：任务页 + 记录选中 + 窗口停留 2 秒 v1.0** — 原实现只校验选中+dwell，切到「任务进度/日志」后仍可能弹；改为 `setActive(false)` 立即取消计时/关闭旧浮层，`reportPopupAllowed()=active_ && IsShown()`（不用 `IsShownOnScreen`），dwell 归属选中行且窗口内移动不重置，切页/选中变化/离开窗口任一变化即取消；新增切页/选中变化 UI 断言；**2026-12-08 追加** `wxEventFilter`：其它列表选中/菜单/工具栏/按钮/搜索框/其它窗口激活立即关闭浮层（浮层内部白名单），并新增菜单关闭断言；**2026-12-09** 位置改为记录上方（真实记录矩形，底边=记录上边-6 px，上方不足时放下方，二者均不遮挡记录） | 📝 implemented | 2026-12-04 |
 
 ---
 

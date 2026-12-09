@@ -77,9 +77,9 @@ inline std::wstring listItemText(HWND list, int row, int subItem) {
     return out;
 }
 
-// Screen-space centre of a row (for WM_CONTEXTMENU). False when the row is
-// not measured (invalid row / empty list).
-inline bool listRowCenterScreen(HWND list, int row, POINT* out) {
+// Screen-space bounds of a list row. False when the row is not measured
+// (invalid row / empty list).
+inline bool listRowBoundsScreen(HWND list, int row, RECT* out) {
     if (!list || !out) return false;
     // The RECT parameter is a POINTER: cross-process SendMessage does not
     // marshal it (only a few text messages get that treatment), so the RECT
@@ -108,9 +108,14 @@ inline bool listRowCenterScreen(HWND list, int row, POINT* out) {
             if (res > 0 &&
                 ::ReadProcessMemory(proc, remote, &local, sizeof(local), &read) &&
                 read == sizeof(local) && local.bottom > local.top) {
-                out->x = (local.left + local.right) / 2;
-                out->y = (local.top + local.bottom) / 2;
-                ::ClientToScreen(list, out);
+                POINT tl{local.left, local.top};
+                POINT br{local.right, local.bottom};
+                ::ClientToScreen(list, &tl);
+                ::ClientToScreen(list, &br);
+                out->left = tl.x;
+                out->top = tl.y;
+                out->right = br.x;
+                out->bottom = br.y;
                 ok = true;
             }
         }
@@ -118,6 +123,17 @@ inline bool listRowCenterScreen(HWND list, int row, POINT* out) {
     }
     ::CloseHandle(proc);
     return ok;
+}
+
+// Screen-space centre of a row (for WM_CONTEXTMENU/hover). False when the row
+// is not measured (invalid row / empty list).
+inline bool listRowCenterScreen(HWND list, int row, POINT* out) {
+    if (!out) return false;
+    RECT r{};
+    if (!listRowBoundsScreen(list, row, &r)) return false;
+    out->x = (r.left + r.right) / 2;
+    out->y = (r.top + r.bottom) / 2;
+    return true;
 }
 
 // Pick a row point that actually belongs to the list's top-level window.
