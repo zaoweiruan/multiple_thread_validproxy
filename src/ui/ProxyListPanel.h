@@ -41,7 +41,8 @@ public:
     void loadProxies(std::vector<db::models::Profileitem> proxies,
                      std::vector<db::models::ProfileExItem> exItems,
                      utils::ProxyListMaps maps,
-                     const std::string& subId);
+                     const std::string& subId,
+                     bool applyFilter = true);
     void refreshResults();
     // Incremental refresh of ONLY the given tested rows (Delay/Message/Failures
     // columns).  Probe-triggered, see OnlineProbeFinishedEvent: no full-table
@@ -124,14 +125,6 @@ private:
     std::vector<db::models::Profileitem> proxies_;
     std::vector<db::models::ProfileExItem> exItems_;
     std::vector<db::models::Profileitem> allProxies_;  // Unfiltered list for search
-    // Cached O(1) index for exItems_ by indexId; rebuilt only when exItems_
-    // is replaced (full reload), not per-row (incremental update keeps indexids
-    // stable, so the map stays valid across refreshResultsFor flushes).
-    std::unordered_map<std::string, std::size_t> exPos_;
-    // Cached O(1) index for the displayed proxies_ by indexId; rebuilt when
-    // the displayed subset changes (applySubscriptionFilter / filterBySearch /
-    // loadProxies). Invalidated by Reset()/sort via setDataWithoutRebuild.
-    std::unordered_map<std::string, int> rowPos_;
     uint64_t allProxiesGen_ = 0;  // incremented when allProxies_ is replaced
     uint64_t proxiesGen_ = 0;      // generation that proxies_ currently holds
     std::string currentSubId_;  // Track current subscription filter for reload

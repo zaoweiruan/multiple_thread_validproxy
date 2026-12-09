@@ -4,7 +4,7 @@
 - **类型**: spec / 性能方案
 - **模块**: `AppController`、`ProxyListPanel`、`ProxyListModel`、`SubscriptionPanel`、`ProfileitemDAO`、`ProfileExItemDAO`、`utils::buildProxyListMaps`
 - **日期**: 2026-12-09
-- **状态**: 📝 draft（v1.0 两路 FAIL → v1.1；v1.1 两路 **PASS WITH CHANGES**，本版为二轮修订）
+- **状态**: 🚧 部分实施（`db_read_speed` 分支；P0 埋点 + P1 投影/并行启动 + P2 部分已落地，见 §9）
 - **目标库**: `test/guiNDB.db`（160 MB；320,621 ProfileItem / 320,626 ProfileExItem / 53 SubItem；`journal_mode=delete`）
 
 ## 0. 评审结论与修订
@@ -187,3 +187,35 @@
 3. `cache_size=-65536` 的 RSS 成本是否值得；reader 数量峰值。
 4. `ProfileItem(Subid)` 索引是否单独立项（`applyPragmas` 建索引 + `countValid` plan 固定）。
 5. 备注编辑持久化是否另开缺陷单。
+## 9. 实施状态（2026-12-09，`db_read_speed` 分支）
+
+### 已完成
+
+- **P1 核心**
+  - `ProfileitemDAO::getAllLite()`：7 列投影；`fromLiteStmt` 显式清零全部字段（含 `muxEnabled`，并给该字段加默认初始化）；Region 缺失时回退 `getAll()`。
+  - 启动并行：`MainFrame` 构造末尾同时启动 `loadSubscriptionsAsync` 与 `loadProxiesAsync("")`；首订阅 id 到达后再应用过滤，避免先绘制 320k 的 All。
+  - `ProfileListPanel` 删除从未读取的 `exPos_` / `rowPos_` 及构建循环。
+  - `fromLiteStmt`/投影字段审计通过：列表/模型/搜索/排序/选择只用 7 列；详情/启动/测试/加池/导出按 `IndexId` 查库。
+- **P2 部分**
+  - `ProxyListModel::setMaps` 改为按值 + `std::move`（消除 6 map 深拷贝）。
+  - 删除 `loadProxyResults()` 中对 320k 行的 `computeBatch`（结果未使用）。
+  - `filterBySearch` 改 `setDataWithoutRebuild`（不再每次按键重建 320k×6 map）。
+  - `refreshResultsFor` 修复 `syncHistoryFor(before)` → `cached`。
+  - 新增 `ProfileExItemDAO::getByIndexIds`（分块 IN 900），`loadProxyResultsFor` 不再逐 id prepare。
+- **P3 计数**
+  - `loadSubscriptionsAsync` 同时计算 total/valid；`SubListLoadedEvent` 携带 validCounts；`MainFrame` 传入。
+  - `SubscriptionPanel::loadSubscriptions()` 改为异步；删除 `SubscriptionPanel.cpp:288` 的 UI 线程回退查询。
+- **P0 埋点（部分）**
+  - `[StartupPerf]`：counts、lite/ex/map 分段耗时、行数、首订阅 UI apply 耗时。
+  - 已实测 Debug（160 MB 库，首订阅 409 行）：
+    - counts 1.74–1.80 s（Debug）
+    - proxies=320,621 / ex=320,626；lite 3.9–4.2 s、ex 0.82–0.88 s、map 1.58–1.59 s
+    - 首订阅 UI apply 40 ms（409 行）；未再绘制 All
+
+### 未完成 / 后续
+
+- `ProxyListMaps` 6 map → 1 map（单 map 重构，含增量路径）。
+- `refreshResults()` 全量 Ex 读仍可能在 UI 线程（按 P4.5 迁移到后台事件）。
+- 4 处 reader PRAGMA 合并、`query_only`/cache 统一。
+- P0 的 N≥20 冷启动/RAMMap 缓存驱逐/RSS/409-vs-146k 双样本、Release 测量。
+- 单 map 完成后再用 P0 数据确认 p50/p95 与是否需要索引视图。

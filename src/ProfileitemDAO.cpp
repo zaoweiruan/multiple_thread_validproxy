@@ -29,6 +29,31 @@ std::vector<Profileitem> ProfileitemDAO::getAll(const std::string& sql) {
     return result;
   }
 
+std::vector<Profileitem> ProfileitemDAO::getAllLite() {
+    // 7 columns only: the proxy list renders type/address/port/remarks/region
+    // and routes every action by IndexId (details fetch the full row).
+    const char* sql =
+        "SELECT IndexId, Subid, ConfigType, Address, Port, Remarks, Region "
+        "FROM ProfileItem;";
+    std::vector<Profileitem> result;
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+      Logger::write("[StartupPerf] getAllLite prepare failed; falling back to "
+                    "full ProfileItem read: " +
+                    std::string(sqlite3_errmsg(db_)),
+                    LogLevel::WARN);
+      return getAll();
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+      result.push_back(Profileitem::fromLiteStmt(stmt));
+    }
+
+    sqlite3_finalize(stmt);
+    return result;
+  }
+
 std::unordered_map<std::string, int> ProfileitemDAO::countBySubId() {
     std::unordered_map<std::string, int> result;
     const char* sql = "SELECT SubId, COUNT(*) FROM ProfileItem GROUP BY SubId;";

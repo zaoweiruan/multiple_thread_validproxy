@@ -62,7 +62,7 @@ public:
 
     // Set pre-built maps (built in a background thread).  Skips the
     // O(N) exItems_ iteration on the UI thread.
-    void setMaps(const utils::ProxyListMaps& maps);
+    void setMaps(utils::ProxyListMaps maps);
 
     // Replace the currently-running standalone sessions (indexId -> elapsed
     // ms from the watch heartbeat) with the given snapshot.  The map is

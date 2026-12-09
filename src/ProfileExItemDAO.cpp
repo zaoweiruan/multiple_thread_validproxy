@@ -3,6 +3,7 @@
 #include "Logger.h"
 #include "Utils.h"
 #include <sqlite3.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <ctime>
@@ -53,6 +54,40 @@ std::vector<ProfileExItem> ProfileExItemDAO::getAll() {
     }
 
     sqlite3_finalize(stmt);
+    return result;
+  }
+
+std::vector<ProfileExItem> ProfileExItemDAO::getByIndexIds(
+    const std::vector<std::string>& indexIds) {
+    std::vector<ProfileExItem> result;
+    if (indexIds.empty()) return result;
+
+    constexpr std::size_t kChunk = 900;
+    for (std::size_t begin = 0; begin < indexIds.size(); begin += kChunk) {
+      const std::size_t end = std::min(begin + kChunk, indexIds.size());
+      std::string sql = "SELECT * FROM ProfileExItem WHERE IndexId IN (";
+      for (std::size_t i = begin; i < end; ++i) {
+        if (i != begin) sql += ",";
+        sql += "?";
+      }
+      sql += ");";
+
+      sqlite3_stmt* stmt = nullptr;
+      if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        Logger::write(i18n::u8(i18n::StrId::Db_SqlError) +
+                          std::string(sqlite3_errmsg(db_)),
+                      LogLevel::ERR);
+        continue;
+      }
+      for (std::size_t i = begin; i < end; ++i) {
+        sqlite3_bind_text(stmt, static_cast<int>(i - begin + 1),
+                          indexIds[i].c_str(), -1, SQLITE_TRANSIENT);
+      }
+      while (sqlite3_step(stmt) == SQLITE_ROW) {
+        result.push_back(ProfileExItem::fromStmt(stmt));
+      }
+      sqlite3_finalize(stmt);
+    }
     return result;
   }
 

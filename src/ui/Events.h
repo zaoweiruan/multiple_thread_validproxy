@@ -290,19 +290,24 @@ private:
 class SubListLoadedEvent : public wxEvent {
 public:
     SubListLoadedEvent(std::vector<db::models::Subitem> subs,
-                      std::unordered_map<std::string, int> proxyCounts)
+                      std::unordered_map<std::string, int> proxyCounts,
+                      std::unordered_map<std::string, int> validCounts =
+                          std::unordered_map<std::string, int>())
         : wxEvent(0, wxEVT_SUB_LIST_LOADED),
           subs_(std::move(subs)),
-          proxyCounts_(std::move(proxyCounts)) {}
+          proxyCounts_(std::move(proxyCounts)),
+          validCounts_(std::move(validCounts)) {}
 
     wxEvent* Clone() const override { return new SubListLoadedEvent(*this); }
 
     std::vector<db::models::Subitem> takeSubs() { return std::move(subs_); }
     std::unordered_map<std::string, int> takeProxyCounts() { return std::move(proxyCounts_); }
+    std::unordered_map<std::string, int> takeValidCounts() { return std::move(validCounts_); }
 
 private:
     std::vector<db::models::Subitem> subs_;
     std::unordered_map<std::string, int> proxyCounts_;
+    std::unordered_map<std::string, int> validCounts_;
 };
 
 // ---------------------------------------------------------------

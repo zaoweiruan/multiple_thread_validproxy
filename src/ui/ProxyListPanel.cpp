@@ -12,6 +12,8 @@
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 
+#include <chrono>
+
 // Double-click timeout for MSW workaround.
 // wxDataViewMainWindow registers its window class without CS_DBLCLKS on MSW,
 // so wxEVT_DATAVIEW_ITEM_ACTIVATED never fires on double-click.
@@ -146,12 +148,6 @@ void ProxyListPanel::updateProxyList(const std::vector<db::models::Profileitem>&
     proxies_ = proxies;
     exItems_ = exItems;
 
-    exPos_.clear();
-    exPos_.reserve(exItems_.size() * 2);
-    for (std::size_t i = 0; i < exItems_.size(); ++i) {
-        exPos_[exItems_[i].indexid] = i;
-    }
-    rowPos_.clear();
     proxiesGen_ = allProxiesGen_;
 
     model_->setData(&proxies_, &exItems_);
@@ -195,7 +191,8 @@ void ProxyListPanel::loadProxies(std::vector<db::models::Profileitem> proxies,
 void ProxyListPanel::loadProxies(std::vector<db::models::Profileitem> proxies,
                                   std::vector<db::models::ProfileExItem> exItems,
                                   utils::ProxyListMaps maps,
-                                  const std::string& subId) {
+                                  const std::string& subId,
+                                  bool applyFilter) {
     // Never install an empty cache: an async read can transiently return 0 rows
     // (SQL busy/misuse during batch test or subscription update — both observed
     // in production logs). Installing it would either wipe a good cache or mark
@@ -212,15 +209,25 @@ void ProxyListPanel::loadProxies(std::vector<db::models::Profileitem> proxies,
     exItems_ = std::move(exItems);
     model_->setMaps(std::move(maps));
     cacheReady_ = true;
-    // Rebuild the O(1) exItems_ index (vector identity changed).
-    exPos_.clear();
-    exPos_.reserve(exItems_.size() * 2);
-    for (std::size_t i = 0; i < exItems_.size(); ++i) {
-        exPos_[exItems_[i].indexid] = i;
-    }
     ++allProxiesGen_;
 
+    if (!applyFilter) {
+        // Startup parallel load: keep the cache but wait for the first
+        // subscription id before painting (avoids the 320k "All" copy).
+        Logger::write("[StartupPerf] cache installed without filter (awaiting "
+                      "first subscription)",
+                      LogLevel::INFO);
+        return;
+    }
+    const std::chrono::steady_clock::time_point applyStart =
+        std::chrono::steady_clock::now();
     applySubscriptionFilter(subId);
+    Logger::write("[StartupPerf] uiApply sub=" + subId +
+                      " proxies=" + std::to_string(proxies_.size()) +
+                      " ms=" + std::to_string(
+                          std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - applyStart).count()),
+                  LogLevel::INFO);
 }
 
 // -------------------------------------------------------------------
@@ -232,13 +239,6 @@ void ProxyListPanel::refreshResults() {
     Logger::write("[ProxyListPanel] refreshResults called", LogLevel::TRACE);
 
     exItems_ = controller_->loadProxyResults();
-
-    // Rebuild exItems_ index (vector identity changed).
-    exPos_.clear();
-    exPos_.reserve(exItems_.size() * 2);
-    for (std::size_t i = 0; i < exItems_.size(); ++i) {
-        exPos_[exItems_[i].indexid] = i;
-    }
 
     model_->rebuildMaps();
 
@@ -305,13 +305,12 @@ void ProxyListPanel::refreshResultsFor(const std::vector<std::string>& indexIds)
             rit->indexid, delay, rit->message, rit->consecutive_failures);
         // 同步源数据（model 只读非拥有指针）
         db::models::ProfileExItem& cached = exItems_[pit->second];
-        const db::models::ProfileExItem before = cached;
         cached = *rit;
         // 探活失败会重置 start_count / total_runtime_ms / crash_count = 0，
         // 增量刷新必须重算 history maps，否则死代理的 Health/Starts/Runtime
         // 列会一直显示上一轮的值（与全量 refreshResults 的全库重建不一致）。
         // 用已找到的 before 引用避免 syncHistoryForIndexId 重扫 exItems_。
-        const bool historyChanged = model_->syncHistoryFor(before);
+        const bool historyChanged = model_->syncHistoryFor(cached);
         if (rowChanged || historyChanged) {
             anyChanged = true;
             // ItemChanged(item) 通知整行（含 history 列）重绘。
@@ -394,15 +393,6 @@ void ProxyListPanel::applySubscriptionFilter(const std::string& subId) {
     model_->Reset(0);
     model_->Reset(static_cast<unsigned int>(proxies_.size()));
     model_->detectIdOffset();
-
-    // Rebuild the displayed-row index map (O(V)) so refreshResultsFor can
-    // notify changed rows in O(1).
-    rowPos_.clear();
-    rowPos_.reserve(proxies_.size() * 2);
-    for (unsigned vr = 0; vr < model_->GetCount(); ++vr) {
-        const db::models::Profileitem* p = model_->getProfileAtRow(vr);
-        if (p) rowPos_[p->indexid] = static_cast<int>(vr);
-    }
 
     if (!proxies_.empty()) {
         if (!listCtrl_->GetSelection().IsOk()) {
@@ -1006,8 +996,10 @@ void ProxyListPanel::filterBySearch(const wxString& query) {
         }
     }
 
-    // Update model and reset view (preserving sort state if active)
-    model_->setData(&proxies_, &exItems_);
+    // Update model and reset view (preserving sort state if active).
+    // Maps are keyed by indexId and independent of the filtered subset, so a
+    // full rebuildMaps() over 320k rows per keystroke is unnecessary.
+    model_->setDataWithoutRebuild(&proxies_, &exItems_);
     if (sortState_.direction != SortDirection::None) {
         // Double-Reset workaround: Reset(N) alone may keep stale m_list entries
         // from a previous state in some wxWidgets versions, causing getDataIndex(row)

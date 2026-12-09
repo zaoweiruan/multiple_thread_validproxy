@@ -269,14 +269,13 @@ void SubscriptionPanel::filterBySearch(const wxString& query) {
 }
 
 void SubscriptionPanel::loadSubscriptions() {
-    std::vector<db::models::Subitem> subs = controller_->loadSubscriptions();
-
-    // Single efficient GROUP BY query for all proxy counts instead of N+1 full-table scans
-    std::unordered_map<std::string, int> proxyCounts = controller_->countProxiesBySubId();
-    validProxyCounts_ = controller_->countValidProxiesBySubId();
-
-    updateSubscriptionList(subs, proxyCounts, &validProxyCounts_);
- }
+    // Never run the two full-table count queries on the UI thread. Reload via
+    // the async reader; MainFrame's wxEVT_SUB_LIST_LOADED handler applies the
+    // result (including valid counts) back to this panel (2026-12-09).
+    if (!controller_) return;
+    wxWindow* topLevel = wxGetTopLevelParent(this);
+    controller_->loadSubscriptionsAsync(topLevel != nullptr ? topLevel : this);
+}
 
 void SubscriptionPanel::loadSubscriptions(const std::vector<db::models::Subitem>& subs,
                                            const std::unordered_map<std::string, int>& proxyCounts,
@@ -285,9 +284,9 @@ void SubscriptionPanel::loadSubscriptions(const std::vector<db::models::Subitem>
     if (validProxyCounts) {
         validProxyCounts_ = *validProxyCounts;
     } else {
-        validProxyCounts_ = controller_->countValidProxiesBySubId();
+        // Async path always supplies counts; never query on the UI thread.
+        validProxyCounts_.clear();
     }
-    updateSubscriptionList(subs, proxyCounts, &validProxyCounts_);
  }
 
  std::string SubscriptionPanel::formatUpdateTime(const std::string& updatetime) {

@@ -329,4 +329,34 @@ TEST_F(ProfileExItemDAOTest, UpdateTestResultBatch_SucceedsInsideOuterTransactio
   EXPECT_EQ(getMessage("nested2"), "");
 }
 
+
+TEST_F(ProfileExItemDAOTest, GetByIndexIdsReturnsOnlyRequestedRows) {
+  insertRow("id-a", "msg-a");
+  insertRow("id-b", "msg-b");
+  insertRow("id-c", "msg-c");
+  db::models::ProfileExItemDAO dao(db_);
+  std::vector<db::models::ProfileExItem> rows =
+      dao.getByIndexIds({"id-a", "id-c", "missing"});
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_TRUE(rows[0].indexid == "id-a" || rows[1].indexid == "id-a");
+  EXPECT_TRUE(rows[0].indexid == "id-c" || rows[1].indexid == "id-c");
+}
+
+TEST_F(ProfileExItemDAOTest, GetByIndexIdsEmptyInputReturnsEmpty) {
+  insertRow("id-a", "msg-a");
+  db::models::ProfileExItemDAO dao(db_);
+  EXPECT_TRUE(dao.getByIndexIds({}).empty());
+}
+
+TEST_F(ProfileExItemDAOTest, GetByIndexIdsChunksMoreThanOneStatement) {
+  db::models::ProfileExItemDAO dao(db_);
+  std::vector<std::string> ids;
+  for (int i = 0; i < 950; ++i) {
+    const std::string id = "chunk-" + std::to_string(i);
+    insertRow(id, "m");
+    ids.push_back(id);
+  }
+  std::vector<db::models::ProfileExItem> rows = dao.getByIndexIds(ids);
+  EXPECT_EQ(rows.size(), ids.size());
+}
 }  // namespace

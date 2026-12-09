@@ -49,13 +49,13 @@ void ProxyListModel::setDataWithoutRebuild(
     exItems_ = exItems;
 }
 
-void ProxyListModel::setMaps(const utils::ProxyListMaps& maps) {
-    delayMap_ = maps.delayMap;
-    messageMap_ = maps.messageMap;
-    failuresMap_ = maps.failuresMap;
-    startCountMap_ = maps.startCountMap;
-    runtimeMap_ = maps.runtimeMap;
-    healthMap_ = maps.healthMap;
+void ProxyListModel::setMaps(utils::ProxyListMaps maps) {
+    delayMap_ = std::move(maps.delayMap);
+    messageMap_ = std::move(maps.messageMap);
+    failuresMap_ = std::move(maps.failuresMap);
+    startCountMap_ = std::move(maps.startCountMap);
+    runtimeMap_ = std::move(maps.runtimeMap);
+    healthMap_ = std::move(maps.healthMap);
 }
 
 // -------------------------------------------------------------------

@@ -105,6 +105,9 @@ public:
   void setDb(sqlite3* db) { db_ = db; }
   static void migrateTable(sqlite3* db);
   std::vector<ProfileExItem> getAll();
+  // Scoped read for a set of indexIds (chunked IN, 900/statement). Empty input
+  // returns empty; rows are not ordered. Used by refreshResultsFor.
+  std::vector<ProfileExItem> getByIndexIds(const std::vector<std::string>& indexIds);
   std::optional<ProfileExItem> getByIndexId(const std::string& indexId);
 
   // ---- Message field: only two kinds of info (test time + startup time) ----

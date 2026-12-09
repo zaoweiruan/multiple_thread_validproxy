@@ -150,6 +150,8 @@ void onMenuLanguage(wxCommandEvent& event);
     bool detailPaneVisible_{false};
     bool monitoringStarted_{false};
     bool initialSubsLoaded_{false};  // Guard: auto-load proxies on first async subscription load
+    bool initialProxiesLoaded_{false};  // Parallel proxy cache loaded
+    std::string initialSubId_;          // First subscription selected after startup
     config::AppConfig config_;
     wxTimer* netMonTimer_{nullptr};
     wxPanel* netMonPanel_{nullptr};

@@ -1358,6 +1358,27 @@ set_target_properties(test_profile_ex_item_dao PROPERTIES
 )
 add_test(NAME ProfileExItemDAOTest COMMAND test_profile_ex_item_dao)
 
+add_executable(test_profile_item_lite tests/test_profile_item_lite.cpp
+    src/ProfileitemDAO.cpp
+    src/i18n/I18n.cpp
+    src/i18n/StringTable.cpp
+    src/i18n/Language.cpp
+    src/Logger.cpp
+    src/LoggerInstance.cpp)
+target_include_directories(test_profile_item_lite PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_profile_item_lite PRIVATE
+    gtest_main
+    gtest
+    ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a
+    -lws2_32
+)
+set_target_properties(test_profile_item_lite PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+)
+add_test(NAME ProfileItemLiteTest COMMAND test_profile_item_lite)
+
 add_executable(test_sql_query tests/test_sql_query.cpp src/SqlQuery.cpp src/Logger.cpp src/LoggerInstance.cpp src/Utils.cpp)
 target_include_directories(test_sql_query PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_sql_query PRIVATE

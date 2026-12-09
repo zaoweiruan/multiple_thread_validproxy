@@ -381,11 +381,21 @@ void AppController::loadSubscriptionsAsync(wxEvtHandler* handler) {
         std::vector<db::models::Subitem> subs = subDao.getAll();
 
         db::models::ProfileitemDAO proxyDao(readerDb);
+        const std::chrono::steady_clock::time_point countStart =
+            std::chrono::steady_clock::now();
         std::unordered_map<std::string, int> proxyCounts = proxyDao.countBySubId();
+        std::unordered_map<std::string, int> validCounts = proxyDao.countValidBySubId();
+        Logger::write("[StartupPerf] counts subs=" + std::to_string(subs.size()) +
+                          " ms=" + std::to_string(
+                              std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  std::chrono::steady_clock::now() - countStart).count()),
+                      LogLevel::INFO);
 
         sqlite3_close(readerDb);
 
-        wxQueueEvent(handler, new SubListLoadedEvent(std::move(subs), std::move(proxyCounts)));
+        wxQueueEvent(handler, new SubListLoadedEvent(std::move(subs),
+                                                    std::move(proxyCounts),
+                                                    std::move(validCounts)));
     }).detach();
 }
 
@@ -581,17 +591,38 @@ void AppController::loadProxiesAsync(const std::string& subId, wxEvtHandler* han
         sqlite3_exec(readerDb, "PRAGMA mmap_size=268435456;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA journal_size_LIMIT=1073741824;", nullptr, nullptr, nullptr);
 
+        const std::chrono::steady_clock::time_point perfStart =
+            std::chrono::steady_clock::now();
         db::models::ProfileitemDAO dao(readerDb);
         // Post the FULL unfiltered profile table: the panel caches it and
         // derives each subscription's subset in memory (instant switching).
-        std::vector<db::models::Profileitem> proxies = dao.getAll();
+        // Only the 7 list columns are read (2026-12-09); full rows are fetched
+        // by IndexId from the detail/action paths.
+        std::vector<db::models::Profileitem> proxies = dao.getAllLite();
+        const long long liteMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - perfStart).count();
 
+        const std::chrono::steady_clock::time_point exStart =
+            std::chrono::steady_clock::now();
         db::models::ProfileExItemDAO exDao(readerDb);
         std::vector<db::models::ProfileExItem> exItems = exDao.getAll();
+        const long long exMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - exStart).count();
 
         // Build lookup maps in the background thread so the UI thread only
         // assigns them into the model instead of iterating 50k+ items.
+        const std::chrono::steady_clock::time_point mapStart =
+            std::chrono::steady_clock::now();
         utils::ProxyListMaps maps = utils::buildProxyListMaps(exItems);
+        const long long mapMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - mapStart).count();
+
+        Logger::write("[StartupPerf] proxies=" + std::to_string(proxies.size()) +
+                          " ex=" + std::to_string(exItems.size()) +
+                          " liteMs=" + std::to_string(liteMs) +
+                          " exMs=" + std::to_string(exMs) +
+                          " mapMs=" + std::to_string(mapMs),
+                      LogLevel::INFO);
 
         sqlite3_close(readerDb);
 
@@ -653,18 +684,10 @@ std::vector<pool_candidate::PoolCandidateItem> AppController::getPoolCandidatePr
 
 std::vector<db::models::ProfileExItem> AppController::loadProxyResults() {
     db::models::ProfileExItemDAO dao(db_);
-    std::vector<db::models::ProfileExItem> items = dao.getAll();
-
-    // Compute history scores for UI display
-    if (!items.empty()) {
-        auto scores = scoring::computeBatch(items,
-            config_.proxy.scoring_delay_weight * 5000.0,  // speed min ~0ms
-            config_.proxy.scoring_delay_weight * 5000.0 + 3000.0); // speed max ~5000ms
-        // Scores are already baked into exItems_ via rebuildMaps; no per-item mutation needed.
-        // The model's healthMap_ is computed directly from start_count/crash_count in rebuildMaps().
-    }
-
-    return items;
+    // The scoring::computeBatch result was never consumed (health is derived
+    // from start_count/crash_count in ProxyListModel::rebuildMaps); drop the
+    // 320k-row computation from the UI path (2026-12-09).
+    return dao.getAll();
 }
 
 // -------------------------------------------------------------------
@@ -699,16 +722,9 @@ std::vector<db::models::ProfileExItem> AppController::loadProxyResultsFor(
     sqlite3_exec(readerDb, "PRAGMA mmap_size=268435456;", nullptr, nullptr, nullptr);
     sqlite3_exec(readerDb, "PRAGMA journal_size_LIMIT=1073741824;", nullptr, nullptr, nullptr);
 
-    rows.reserve(indexIds.size());
     {
         db::models::ProfileExItemDAO dao(readerDb);
-        for (std::vector<std::string>::const_iterator it = indexIds.begin();
-             it != indexIds.end(); ++it) {
-            std::optional<db::models::ProfileExItem> ex = dao.getByIndexId(*it);
-            if (ex.has_value()) {
-                rows.push_back(std::move(*ex));
-            }
-        }
+        rows = dao.getByIndexIds(indexIds);
     }
     sqlite3_close(readerDb);
     return rows;

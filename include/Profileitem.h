@@ -68,7 +68,7 @@ struct Profileitem {
   int kcpWriteBufferSize = 2;
   
   std::string kcpHeaderType = "none";
-  int muxEnabled;  // KCP 配置复用
+  int muxEnabled = 0;  // KCP 配置复用
   
   Profileitem() = default;
   
@@ -216,6 +216,29 @@ struct Profileitem {
     return obj;
   }
 
+  // 列表投影：只读取 UI 列表需要的 7 列，其余字段显式保持默认值。
+  // SQL 顺序: IndexId(0), Subid(1), ConfigType(2), Address(3), Port(4),
+  //           Remarks(5), Region(6)。
+  static Profileitem fromLiteStmt(sqlite3_stmt* stmt) {
+    Profileitem obj;
+    const char* text = nullptr;
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+    obj.indexid = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+    obj.subid = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+    obj.configtype = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+    obj.address = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+    obj.port = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+    obj.remarks = text ? text : "";
+    text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+    obj.region = text ? text : "";
+    return obj;
+  }
+
   std::string toString() const {
     std::ostringstream oss;
     oss << "{";
@@ -330,6 +353,9 @@ public:
   explicit ProfileitemDAO(sqlite3* db) : db_(db) {}
 
   std::vector<Profileitem> getAll(const std::string& sql = "SELECT * FROM ProfileItem;");
+  // UI list projection (7 columns); falls back to getAll() when the projection
+  // cannot be prepared (older/custom schema) so callers never lose rows.
+  std::vector<Profileitem> getAllLite();
   std::unordered_map<std::string, int> countBySubId();
   std::unordered_map<std::string, int> countValidBySubId();
   std::optional<Profileitem> getByIndexId(const std::string& indexId);

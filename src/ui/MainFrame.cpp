@@ -393,16 +393,26 @@ Bind(wxEVT_PROXY_LIST_LOADED, [this](ProxyListLoadedEvent& evt) {
     auto exItems = evt.takeExItems();
     auto maps = evt.takeMaps();
     std::string subId = evt.getSubId();
+    const bool subsReadyAtLoad = initialSubsLoaded_;
+    const std::string filterSub = subsReadyAtLoad ? initialSubId_ : subId;
     if (proxyPanel_ && !proxies.empty()) {
         proxyPanel_->loadProxies(std::move(proxies), std::move(exItems),
-                                 std::move(maps), subId);
+                                 std::move(maps), filterSub, subsReadyAtLoad);
+        if (!initialProxiesLoaded_) {
+            initialProxiesLoaded_ = true;
+            if (!subsReadyAtLoad && !initialSubId_.empty()) {
+                proxyPanel_->applySubscriptionFilter(initialSubId_);
+            }
+        }
     } else if (proxyPanel_) {
         Logger::write("[MainFrame] ProxyListLoaded empty - preserving cache", LogLevel::WARN);
     }
     if (statusTextProtected_.exchange(false)) {
         rewriteRefreshStatusText();
     } else {
-        setStatusText(0, "Loaded subscription: " + wxString::FromUTF8(evt.getSubId()));
+        const std::string& shownSub =
+            initialSubId_.empty() ? subId : initialSubId_;
+        setStatusText(0, "Loaded subscription: " + wxString::FromUTF8(shownSub));
     }
 });
 
@@ -422,15 +432,21 @@ Bind(wxEVT_SUB_LIST_LOADED, [this](SubListLoadedEvent& evt) {
                 });
         }
 
-        subPanel_->loadSubscriptions(subs, evt.takeProxyCounts());
+        std::unordered_map<std::string, int> validCounts = evt.takeValidCounts();
+        subPanel_->loadSubscriptions(subs, evt.takeProxyCounts(), &validCounts);
 
-        // On initial async load, auto-select the first subscription and
-        // load its proxies so the user sees data immediately.
+        // On initial async load, remember the first subscription. Proxies are
+        // already loading in parallel (ctor); apply the filter as soon as both
+        // the cache and this id are available.
         if (!initialSubsLoaded_) {
             initialSubsLoaded_ = true;
             if (!subs.empty()) {
-                controller_->loadProxiesAsync(subs[0].id, this);
-                setStatusText(0, "Loading proxies...");
+                initialSubId_ = subs[0].id;
+                if (initialProxiesLoaded_ && proxyPanel_) {
+                    proxyPanel_->applySubscriptionFilter(initialSubId_);
+                } else {
+                    setStatusText(0, "Loading proxies...");
+                }
             }
         }
     }
@@ -1059,6 +1075,10 @@ void MainFrame::initPanels() {
     // auto-selects the first subscription and triggers proxy loading.
     setStatusText(0, "Loading data...");
     controller_->loadSubscriptionsAsync(this);
+    // Load the proxy cache in parallel: the loader reads the full unfiltered
+    // table (subId is only used when applying the filter), so there is no
+    // reason to wait for the subscription event first (2026-12-09).
+    controller_->loadProxiesAsync("", this);
 }
 
 void MainFrame::initTrayIcon() {
