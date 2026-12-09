@@ -7,7 +7,7 @@
 
 # validproxy — Proxy Validation & Network Forwarding Manager
 
-> **Version**: v1.6.3 · **Git**: `36fb9ab` · **Platform**: Windows (MinGW/GCC) · **Language**: C++17
+> **Version**: v1.6.4 · **Platform**: Windows (MinGW/GCC) · **Language**: C++17
 
 `validproxy` is a proxy validation and network-forwarding manager built on **Xray-core**, offering both a **wxWidgets GUI** and a **command-line (CLI)** interface. It targets the v2rayN ecosystem and supports subscription management, batched proxy connectivity testing, deduplication, share-link import/export, standalone proxy / proxy-pool lifecycle and monitoring, plus real-time log and statistics panels.
 
@@ -16,6 +16,7 @@
 ## Contents
 
 - [Features](#features)
+- [Screenshot](#screenshot)
 - [Tech Stack](#tech-stack)
 - [Requirements](#requirements)
 - [Build & Test](#build--test)
@@ -39,6 +40,14 @@
 - **Deduplication**: `-D` triggers the dedup algorithm to remove highly duplicated/invalid proxies (including config-error-phase cleanup).
 - **GUI panels**: subscription panel, proxy list (delay/health/starts/runtime sortable), log panel (six levels + statistics dialog), and task-progress monitor.
 - **Cross-session memory & doc-driven**: Caura cross-session memory + `docs/INDEX.md` document index + role map (see [Development Conventions](#development-conventions)).
+
+---
+
+## Screenshot
+
+![Import a subscription via "Add Subscription"](readme-addsub.png)
+
+> The toolbar's **Add Subscription** accepts a subscription URL (or a local file path). A freshly created empty database also pulls subscriptions from the cloud automatically, so manual import is usually unnecessary.
 
 ---
 
