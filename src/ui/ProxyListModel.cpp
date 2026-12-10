@@ -50,12 +50,7 @@ void ProxyListModel::setDataWithoutRebuild(
 }
 
 void ProxyListModel::setMaps(utils::ProxyListMaps maps) {
-    delayMap_ = std::move(maps.delayMap);
-    messageMap_ = std::move(maps.messageMap);
-    failuresMap_ = std::move(maps.failuresMap);
-    startCountMap_ = std::move(maps.startCountMap);
-    runtimeMap_ = std::move(maps.runtimeMap);
-    healthMap_ = std::move(maps.healthMap);
+    stats_ = std::move(maps.stats);
 }
 
 // -------------------------------------------------------------------
@@ -67,40 +62,57 @@ void ProxyListModel::setMaps(utils::ProxyListMaps maps) {
 // on every refreshResults().
 // -------------------------------------------------------------------
 void ProxyListModel::rebuildMaps() {
-    delayMap_.clear();
-    messageMap_.clear();
-    failuresMap_.clear();
-    startCountMap_.clear();
-    healthMap_.clear();
-
-    if (!exItems_) {
-        runtimeMap_.clear();
-        return;
+    // Preserve the historical runtime base across refreshes: the DB row still
+    // carries total_runtime_ms=0 while a session is running, and the previous
+    // rebuild's value must not be wiped (regression test 2026-12-09).
+    std::unordered_map<std::string, long long> priorRuntime;
+    priorRuntime.reserve(stats_.size());
+    for (std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it =
+             stats_.begin(); it != stats_.end(); ++it) {
+        priorRuntime[it->first] = it->second.runtimeMs;
     }
 
+    stats_.clear();
+    if (!exItems_) return;
+
+    stats_.reserve(exItems_->size() * 2);
     for (const db::models::ProfileExItem& ex : *exItems_) {
-        delayMap_[ex.indexid] = ex.delay;
-        messageMap_[ex.indexid] = ex.message;
-        failuresMap_[ex.indexid] = ex.consecutive_failures;
-
-        startCountMap_[ex.indexid] = ex.start_count;
-
-        // Preserve existing historical runtime when the running session
-        // hasn't been committed back to ProfileExItem yet (still 0).
-        if (ex.total_runtime_ms > 0) {
-            runtimeMap_[ex.indexid] = ex.total_runtime_ms;
-        } else if (runtimeMap_.find(ex.indexid) == runtimeMap_.end()) {
-            runtimeMap_[ex.indexid] = 0;
-        }
-        // else: keep the previous non-zero runtimeMap_ entry.
-
         int stable = ex.start_count - ex.crash_count;
         if (stable < 0) stable = 0;
-        if (ex.start_count == 0) {
-            healthMap_[ex.indexid] = 0.0;
+        double health = 0.0;
+        if (ex.start_count != 0) {
+            health = static_cast<double>(stable + 1) /
+                     static_cast<double>(ex.start_count + 2);
+        }
+
+        long long prior = 0;
+        std::unordered_map<std::string, long long>::const_iterator pit =
+            priorRuntime.find(ex.indexid);
+        if (pit != priorRuntime.end()) prior = pit->second;
+
+        std::unordered_map<std::string, utils::ProxyExStat>::iterator it =
+            stats_.find(ex.indexid);
+        if (it == stats_.end()) {
+            utils::ProxyExStat st;
+            st.delay = ex.delay;
+            st.message = ex.message;
+            st.failures = ex.consecutive_failures;
+            st.startCount = ex.start_count;
+            st.runtimeMs = ex.total_runtime_ms > 0 ? ex.total_runtime_ms : prior;
+            st.health = health;
+            stats_.emplace(ex.indexid, std::move(st));
         } else {
-            healthMap_[ex.indexid] = static_cast<double>(stable + 1) /
-                                     static_cast<double>(ex.start_count + 2);
+            utils::ProxyExStat& st = it->second;
+            st.delay = ex.delay;
+            st.message = ex.message;
+            st.failures = ex.consecutive_failures;
+            st.startCount = ex.start_count;
+            // Preserve a non-zero historical runtime when the running session
+            // has not been committed back to ProfileExItem yet (still 0).
+            if (ex.total_runtime_ms > 0) {
+                st.runtimeMs = ex.total_runtime_ms;
+            }
+            st.health = health;
         }
     }
 }
@@ -148,7 +160,7 @@ bool ProxyListModel::setRunningDurations(
             }
             double h = base + bonus;
             if (h > 1.0) h = 1.0;
-            healthMap_[ex.indexid] = h;
+            stats_[ex.indexid].health = h;
         }
     }
 
@@ -165,21 +177,21 @@ bool ProxyListModel::updateResultFor(const std::string& indexId,
                                      const std::string& delay,
                                      const std::string& message,
                                      int failures) {
-    bool changed = false;
-    std::unordered_map<std::string, std::string>::iterator it = delayMap_.find(indexId);
-    const bool known = it != delayMap_.end();
-    if (!known || it->second != delay) {
-        delayMap_[indexId] = delay;
+    std::unordered_map<std::string, utils::ProxyExStat>::iterator it =
+        stats_.find(indexId);
+    const bool isNew = it == stats_.end();
+    utils::ProxyExStat& st = stats_[indexId];
+    bool changed = isNew;
+    if (st.delay != delay) {
+        st.delay = delay;
         changed = true;
     }
-    std::unordered_map<std::string, std::string>::iterator mIt = messageMap_.find(indexId);
-    if (mIt == messageMap_.end() || mIt->second != message) {
-        messageMap_[indexId] = message;
+    if (st.message != message) {
+        st.message = message;
         changed = true;
     }
-    std::unordered_map<std::string, int>::iterator fIt = failuresMap_.find(indexId);
-    if (fIt == failuresMap_.end() || fIt->second != failures) {
-        failuresMap_[indexId] = failures;
+    if (st.failures != failures) {
+        st.failures = failures;
         changed = true;
     }
     return changed;
@@ -214,43 +226,38 @@ bool ProxyListModel::syncHistoryForIndexId(const std::string& indexId) {
 bool ProxyListModel::syncHistoryFor(const db::models::ProfileExItem& ex) {
     const std::string& indexId = ex.indexid;
     if (indexId.empty()) return false;
-    bool changed = false;
-    // start_count
-    std::unordered_map<std::string, int>::iterator scIt = startCountMap_.find(indexId);
-    const bool scKnown = scIt != startCountMap_.end();
-    if (!scKnown || scIt->second != ex.start_count) {
-        startCountMap_[indexId] = ex.start_count;
+
+    std::unordered_map<std::string, utils::ProxyExStat>::iterator it =
+        stats_.find(indexId);
+    const bool known = it != stats_.end();
+    utils::ProxyExStat& st = stats_[indexId];
+    bool changed = !known;
+
+    if (st.startCount != ex.start_count) {
+        st.startCount = ex.start_count;
         changed = true;
     }
-    // total_runtime_ms
-    std::unordered_map<std::string, long long>::iterator rtIt = runtimeMap_.find(indexId);
-    const bool rtKnown = rtIt != runtimeMap_.end();
+
     long long newRuntime = 0;
     if (ex.total_runtime_ms > 0) {
         newRuntime = ex.total_runtime_ms;
-    } else if (rtKnown) {
-        newRuntime = rtIt->second;
-    } else {
-        newRuntime = 0;
+    } else if (known) {
+        newRuntime = st.runtimeMs;
     }
-    if (!rtKnown || rtIt->second != newRuntime) {
-        runtimeMap_[indexId] = newRuntime;
+    if (!known || st.runtimeMs != newRuntime) {
+        st.runtimeMs = newRuntime;
         changed = true;
     }
-    // health
+
     int stable = ex.start_count - ex.crash_count;
     if (stable < 0) stable = 0;
-    double newHealth;
-    if (ex.start_count == 0) {
-        newHealth = 0.0;
-    } else {
+    double newHealth = 0.0;
+    if (ex.start_count != 0) {
         newHealth = static_cast<double>(stable + 1) /
                     static_cast<double>(ex.start_count + 2);
     }
-    std::unordered_map<std::string, double>::iterator hIt = healthMap_.find(indexId);
-    const bool hKnown = hIt != healthMap_.end();
-    if (!hKnown || hIt->second != newHealth) {
-        healthMap_[indexId] = newHealth;
+    if (!known || st.health != newHealth) {
+        st.health = newHealth;
         changed = true;
     }
     return changed;
@@ -302,12 +309,7 @@ void ProxyListModel::detectIdOffset() {
 void ProxyListModel::clear() {
     proxies_ = nullptr;
     exItems_ = nullptr;
-    delayMap_.clear();
-    messageMap_.clear();
-    failuresMap_.clear();
-    startCountMap_.clear();
-    runtimeMap_.clear();
-    healthMap_.clear();
+    stats_.clear();
     runningDurations_.clear();
     idOffset_ = 0;
 }
@@ -372,21 +374,21 @@ void ProxyListModel::GetValueByRow(wxVariant& variant, unsigned int row,
             variant = wxVariant(p.port);
             break;
         case COL_DELAY: {
-            std::unordered_map<std::string, std::string>::const_iterator it = delayMap_.find(idx);
-            variant = wxVariant(it != delayMap_.end() ? wxString::FromUTF8(it->second) : wxString("-"));
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(idx);
+            variant = wxVariant(it != stats_.end() ? wxString::FromUTF8(it->second.delay) : wxString("-"));
             break;
         }
         case COL_FAILURES: {
-            std::unordered_map<std::string, int>::const_iterator it = failuresMap_.find(idx);
-            variant = wxVariant(std::to_string(it != failuresMap_.end() ? it->second : 0));
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(idx);
+            variant = wxVariant(std::to_string(it != stats_.end() ? it->second.failures : 0));
             break;
         }
         case COL_REMARKS:
             variant = wxVariant(wxString::FromUTF8(p.remarks));
             break;
         case COL_MESSAGE: {
-            std::unordered_map<std::string, std::string>::const_iterator it = messageMap_.find(idx);
-            variant = wxVariant(it != messageMap_.end() ? wxString::FromUTF8(it->second) : wxString(""));
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(idx);
+            variant = wxVariant(it != stats_.end() ? wxString::FromUTF8(it->second.message) : wxString(""));
             break;
         }
         case COL_REGION:
@@ -396,16 +398,16 @@ void ProxyListModel::GetValueByRow(wxVariant& variant, unsigned int row,
             variant = wxVariant(idx);
             break;
         case COL_START_COUNT: {
-            std::unordered_map<std::string, int>::const_iterator it = startCountMap_.find(idx);
-            variant = wxVariant(std::to_string(it != startCountMap_.end() ? it->second : 0));
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(idx);
+            variant = wxVariant(std::to_string(it != stats_.end() ? it->second.startCount : 0));
             break;
         }
         case COL_TOTAL_RUNTIME_MS: {
             long long base = 0;
-            std::unordered_map<std::string, long long>::const_iterator it =
-                runtimeMap_.find(idx);
-            if (it != runtimeMap_.end()) {
-                base = it->second;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it =
+                stats_.find(idx);
+            if (it != stats_.end()) {
+                base = it->second.runtimeMs;
             }
             long long running = 0;
             std::unordered_map<std::string, long long>::const_iterator rit =
@@ -425,8 +427,8 @@ void ProxyListModel::GetValueByRow(wxVariant& variant, unsigned int row,
             break;
         }
         case COL_HEALTH: {
-            std::unordered_map<std::string, double>::const_iterator it = healthMap_.find(idx);
-            double h = it != healthMap_.end() ? it->second : 0.0;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(idx);
+            double h = it != stats_.end() ? it->second.health : 0.0;
             variant = wxVariant(wxString::Format("%.3f", h));
             break;
         }
@@ -492,32 +494,32 @@ int ProxyListModel::Compare(const wxDataViewItem& item1,
             break;
         case COL_DELAY: {
             int dA = 0, dB = 0;
-            std::unordered_map<std::string, std::string>::const_iterator itA = delayMap_.find(a.indexid);
-            std::unordered_map<std::string, std::string>::const_iterator itB = delayMap_.find(b.indexid);
-            if (itA != delayMap_.end()) {
-                try { dA = std::stoi(itA->second); } catch (...) { }
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itA = stats_.find(a.indexid);
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itB = stats_.find(b.indexid);
+            if (itA != stats_.end()) {
+                try { dA = std::stoi(itA->second.delay); } catch (...) { }
             }
-            if (itB != delayMap_.end()) {
-                try { dB = std::stoi(itB->second); } catch (...) { }
+            if (itB != stats_.end()) {
+                try { dB = std::stoi(itB->second.delay); } catch (...) { }
             }
             cmp = (dA > dB) - (dA < dB);
             break;
         }
         case COL_FAILURES: {
             int fA = 0, fB = 0;
-            std::unordered_map<std::string, int>::const_iterator itA = failuresMap_.find(a.indexid);
-            std::unordered_map<std::string, int>::const_iterator itB = failuresMap_.find(b.indexid);
-            if (itA != failuresMap_.end()) fA = itA->second;
-            if (itB != failuresMap_.end()) fB = itB->second;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itA = stats_.find(a.indexid);
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itB = stats_.find(b.indexid);
+            if (itA != stats_.end()) fA = itA->second.failures;
+            if (itB != stats_.end()) fB = itB->second.failures;
             cmp = (fA > fB) - (fA < fB);
             break;
         }
         case COL_MESSAGE: {
             std::string mA, mB;
-            std::unordered_map<std::string, std::string>::const_iterator itA = messageMap_.find(a.indexid);
-            std::unordered_map<std::string, std::string>::const_iterator itB = messageMap_.find(b.indexid);
-            if (itA != messageMap_.end()) mA = itA->second;
-            if (itB != messageMap_.end()) mB = itB->second;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itA = stats_.find(a.indexid);
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itB = stats_.find(b.indexid);
+            if (itA != stats_.end()) mA = itA->second.message;
+            if (itB != stats_.end()) mB = itB->second.message;
             cmp = db::models::ProfileExItemDAO::compareMessage(mA, mB);
             break;
         }
@@ -532,10 +534,10 @@ int ProxyListModel::Compare(const wxDataViewItem& item1,
             break;
         case COL_START_COUNT: {
             int sA = 0, sB = 0;
-            auto itA = startCountMap_.find(a.indexid);
-            auto itB = startCountMap_.find(b.indexid);
-            if (itA != startCountMap_.end()) sA = itA->second;
-            if (itB != startCountMap_.end()) sB = itB->second;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itA = stats_.find(a.indexid);
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itB = stats_.find(b.indexid);
+            if (itA != stats_.end()) sA = itA->second.startCount;
+            if (itB != stats_.end()) sB = itB->second.startCount;
             cmp = (sA > sB) - (sA < sB);
             break;
         }
@@ -547,10 +549,10 @@ int ProxyListModel::Compare(const wxDataViewItem& item1,
         }
         case COL_HEALTH: {
             double hA = 0.0, hB = 0.0;
-            auto itA = healthMap_.find(a.indexid);
-            auto itB = healthMap_.find(b.indexid);
-            if (itA != healthMap_.end()) hA = itA->second;
-            if (itB != healthMap_.end()) hB = itB->second;
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itA = stats_.find(a.indexid);
+            std::unordered_map<std::string, utils::ProxyExStat>::const_iterator itB = stats_.find(b.indexid);
+            if (itA != stats_.end()) hA = itA->second.health;
+            if (itB != stats_.end()) hB = itB->second.health;
             cmp = (hA > hB) - (hA < hB);
             break;
         }
@@ -606,20 +608,20 @@ std::string ProxyListModel::getIndexIdAtRow(unsigned int viewRow) const {
 
 // -------------------------------------------------------------------
 std::string ProxyListModel::getDelay(const std::string& indexId) const {
-    std::unordered_map<std::string, std::string>::const_iterator it = delayMap_.find(indexId);
-    return it != delayMap_.end() ? it->second : "";
+    std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(indexId);
+    return it != stats_.end() ? it->second.delay : "";
 }
 
 // -------------------------------------------------------------------
 std::string ProxyListModel::getMessage(const std::string& indexId) const {
-    std::unordered_map<std::string, std::string>::const_iterator it = messageMap_.find(indexId);
-    return it != messageMap_.end() ? it->second : "";
+    std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(indexId);
+    return it != stats_.end() ? it->second.message : "";
 }
 
 // -------------------------------------------------------------------
 int ProxyListModel::getFailures(const std::string& indexId) const {
-    std::unordered_map<std::string, int>::const_iterator it = failuresMap_.find(indexId);
-    return it != failuresMap_.end() ? it->second : 0;
+    std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it = stats_.find(indexId);
+    return it != stats_.end() ? it->second.failures : 0;
 }
 
 // -------------------------------------------------------------------
@@ -637,10 +639,10 @@ std::string ProxyListModel::getProxyValidityReason(const std::string& indexId) c
 // -------------------------------------------------------------------
 long long ProxyListModel::getRuntime(const std::string& indexId) const {
     long long base = 0;
-    std::unordered_map<std::string, long long>::const_iterator it =
-        runtimeMap_.find(indexId);
-    if (it != runtimeMap_.end()) {
-        base = it->second;
+    std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it =
+        stats_.find(indexId);
+    if (it != stats_.end()) {
+        base = it->second.runtimeMs;
     }
     long long running = 0;
     std::unordered_map<std::string, long long>::const_iterator rit =
@@ -653,9 +655,9 @@ long long ProxyListModel::getRuntime(const std::string& indexId) const {
 
 // -------------------------------------------------------------------
 double ProxyListModel::getHealth(const std::string& indexId) const {
-    std::unordered_map<std::string, double>::const_iterator it =
-        healthMap_.find(indexId);
-    return it != healthMap_.end() ? it->second : 0.0;
+    std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it =
+        stats_.find(indexId);
+    return it != stats_.end() ? it->second.health : 0.0;
 }
 
 // -------------------------------------------------------------------
@@ -679,8 +681,9 @@ void ProxyListModel::notifyHistoryChanged() {
         }
         // 仅通知有 standalone 运行历史（start_count > 0）的行，
         // 避免对全库（数万行）逐一 ValueChanged 造成 UI 线程卡死。
-        std::unordered_map<std::string, int>::const_iterator it = startCountMap_.find(indexId);
-        if (it == startCountMap_.end() || it->second <= 0) {
+        std::unordered_map<std::string, utils::ProxyExStat>::const_iterator it =
+            stats_.find(indexId);
+        if (it == stats_.end() || it->second.startCount <= 0) {
             continue;
         }
         wxDataViewItem item = GetItem(i);

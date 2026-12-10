@@ -367,9 +367,6 @@ void AppController::loadSubscriptionsAsync(wxEvtHandler* handler) {
             wxQueueEvent(handler, new SubListLoadedEvent({}, {}));
             return;
         }
-        if (sqlite3_exec(readerDb, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-            Logger::write("PRAGMA journal_mode=WAL failed for async reader: " + dbPath, LogLevel::WARN);
-        }
         sqlite3_busy_timeout(readerDb, 5000);
         sqlite3_exec(readerDb, "PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
@@ -581,9 +578,6 @@ void AppController::loadProxiesAsync(const std::string& subId, wxEvtHandler* han
             wxQueueEvent(handler, new ProxyListLoadedEvent(subIdCopy, {}, {}, utils::ProxyListMaps()));
             return;
         }
-        if (sqlite3_exec(readerDb, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr) != SQLITE_OK) {
-            Logger::write("PRAGMA journal_mode=WAL failed for async reader: " + dbPath, LogLevel::WARN);
-        }
         sqlite3_busy_timeout(readerDb, 5000);
         sqlite3_exec(readerDb, "PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
@@ -715,7 +709,6 @@ std::vector<db::models::ProfileExItem> AppController::loadProxyResultsFor(
         return rows;
     }
     sqlite3_busy_timeout(readerDb, 5000);
-    sqlite3_exec(readerDb, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
     sqlite3_exec(readerDb, "PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
     sqlite3_exec(readerDb, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
     sqlite3_exec(readerDb, "PRAGMA temp_store=MEMORY;", nullptr, nullptr, nullptr);
@@ -770,8 +763,7 @@ void AppController::getRunningDurationsAsync(wxEvtHandler* handler) {
             return;
         }
         sqlite3_busy_timeout(readerDb, 5000);
-        sqlite3_exec(readerDb, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
-        sqlite3_exec(readerDb, "PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
+            sqlite3_exec(readerDb, "PRAGMA cache_size=-8000;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA temp_store=MEMORY;", nullptr, nullptr, nullptr);
         sqlite3_exec(readerDb, "PRAGMA mmap_size=268435456;", nullptr, nullptr, nullptr);

@@ -99,15 +99,21 @@ namespace utils {
     void killProcessByName(const std::string& processName);
     std::string getProcessNameFromPath(const std::string& fullPath);
 
+    // One row's list-display stats. A single map keyed by indexId replaces the
+    // former six parallel maps (6 hash lookups/nodes per row -> 1).
+    struct ProxyExStat {
+        std::string delay;
+        std::string message;
+        int failures = 0;
+        int startCount = 0;
+        long long runtimeMs = 0;
+        double health = 0.0;
+    };
+
     // Proxy list maps — pre-built from exItems so the UI thread only assigns
     // them into the model instead of iterating 50k+ items on every reload.
     struct ProxyListMaps {
-        std::unordered_map<std::string, std::string> delayMap;
-        std::unordered_map<std::string, std::string> messageMap;
-        std::unordered_map<std::string, int> failuresMap;
-        std::unordered_map<std::string, int> startCountMap;
-        std::unordered_map<std::string, long long> runtimeMap;
-        std::unordered_map<std::string, double> healthMap;
+        std::unordered_map<std::string, ProxyExStat> stats;
     };
 
     // Build lookup maps from a vector of ProfileExItem. Safe to call from

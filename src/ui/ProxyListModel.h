@@ -174,15 +174,9 @@ private:
     std::vector<db::models::Profileitem>* proxies_ = nullptr;
     const std::vector<db::models::ProfileExItem>* exItems_ = nullptr;
 
-    // Lookup maps built from exItems_ — rebuilt on every data change
-    std::unordered_map<std::string, std::string> delayMap_;
-    std::unordered_map<std::string, std::string> messageMap_;
-    std::unordered_map<std::string, int> failuresMap_;
-
-    // History lookup maps built from exItems_
-    std::unordered_map<std::string, int> startCountMap_;
-    std::unordered_map<std::string, long long> runtimeMap_;
-    std::unordered_map<std::string, double> healthMap_;
+    // Single per-indexId lookup for delay/message/failures/start/runtime/health
+    // (replaces the former six parallel maps; 2026-12-09).
+    std::unordered_map<std::string, utils::ProxyExStat> stats_;
 
     // Current in-progress standalone sessions (indexId -> elapsed ms),
     // assigned by setRunningDurations().  Kept separate from runtimeMap_

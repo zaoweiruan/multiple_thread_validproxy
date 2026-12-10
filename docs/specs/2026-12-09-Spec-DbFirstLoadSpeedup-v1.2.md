@@ -196,8 +196,9 @@
   - 启动并行：`MainFrame` 构造末尾同时启动 `loadSubscriptionsAsync` 与 `loadProxiesAsync("")`；首订阅 id 到达后再应用过滤，避免先绘制 320k 的 All。
   - `ProfileListPanel` 删除从未读取的 `exPos_` / `rowPos_` 及构建循环。
   - `fromLiteStmt`/投影字段审计通过：列表/模型/搜索/排序/选择只用 7 列；详情/启动/测试/加池/导出按 `IndexId` 查库。
-- **P2 部分**
+- **P2**
   - `ProxyListModel::setMaps` 改为按值 + `std::move`（消除 6 map 深拷贝）。
+  - `ProxyListMaps` 6 map → 1 个 `unordered_map<string, ProxyExStat>`；rebuild/增量/排序/取值全部改为单次查找；历史 runtime 在 rebuild 时保留。
   - 删除 `loadProxyResults()` 中对 320k 行的 `computeBatch`（结果未使用）。
   - `filterBySearch` 改 `setDataWithoutRebuild`（不再每次按键重建 320k×6 map）。
   - `refreshResultsFor` 修复 `syncHistoryFor(before)` → `cached`。
@@ -205,17 +206,19 @@
 - **P3 计数**
   - `loadSubscriptionsAsync` 同时计算 total/valid；`SubListLoadedEvent` 携带 validCounts；`MainFrame` 传入。
   - `SubscriptionPanel::loadSubscriptions()` 改为异步；删除 `SubscriptionPanel.cpp:288` 的 UI 线程回退查询。
+- **P4（部分）**
+  - 删除 reader 连接上的 `journal_mode=WAL`（写操作；还会在 rollback-journal 库触发转换）；counts 从 1.6–1.9 s 降到 0.27 s。
 - **P0 埋点（部分）**
   - `[StartupPerf]`：counts、lite/ex/map 分段耗时、行数、首订阅 UI apply 耗时。
   - 已实测 Debug（160 MB 库，首订阅 409 行）：
-    - counts 1.74–1.80 s（Debug）
-    - proxies=320,621 / ex=320,626；lite 3.9–4.2 s、ex 0.82–0.88 s、map 1.58–1.59 s
-    - 首订阅 UI apply 40 ms（409 行）；未再绘制 All
+    - Debug：counts 1.74–1.80 s；lite 3.9–4.2 s；ex 0.82–0.88 s；map 1.58 s；UI apply 40 ms。
+    - Release（160 MB 库，首订阅 409 行；warm）：counts 270 ms；lite 607 ms；ex 262 ms；map 132 ms；UI apply 10 ms。
+    - Release cold（构建后首跑）：counts 1.9 s；lite 1.6 s；ex 424 ms；map 200 ms（磁盘缓存冷）。
+    - 未再绘制 All；首订阅 409 行直接显示。
 
 ### 未完成 / 后续
 
-- `ProxyListMaps` 6 map → 1 map（单 map 重构，含增量路径）。
 - `refreshResults()` 全量 Ex 读仍可能在 UI 线程（按 P4.5 迁移到后台事件）。
-- 4 处 reader PRAGMA 合并、`query_only`/cache 统一。
-- P0 的 N≥20 冷启动/RAMMap 缓存驱逐/RSS/409-vs-146k 双样本、Release 测量。
+- 4 处 reader PRAGMA 合并、`query_only`/cache 统一（WAL 移除已完成）。
+- P0 的 N≥20 冷启动/RAMMap 缓存驱逐/RSS/409-vs-146k 双样本；Release 冷/暖各 1 次已测，但未满足 N≥20。
 - 单 map 完成后再用 P0 数据确认 p50/p95 与是否需要索引视图。

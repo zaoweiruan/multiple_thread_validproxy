@@ -824,25 +824,22 @@ bool isValidUrlFormat(const std::string& url) {
 
     ProxyListMaps buildProxyListMaps(const std::vector<db::models::ProfileExItem>& exItems) {
         ProxyListMaps maps;
+        maps.stats.reserve(exItems.size() * 2);
         for (const db::models::ProfileExItem& ex : exItems) {
-            maps.delayMap[ex.indexid] = ex.delay;
-            maps.messageMap[ex.indexid] = ex.message;
-            maps.failuresMap[ex.indexid] = ex.consecutive_failures;
-            maps.startCountMap[ex.indexid] = ex.start_count;
-
-            if (ex.total_runtime_ms > 0) {
-                maps.runtimeMap[ex.indexid] = ex.total_runtime_ms;
-            } else {
-                maps.runtimeMap[ex.indexid] = 0;
-            }
+            ProxyExStat& st = maps.stats[ex.indexid];
+            st.delay = ex.delay;
+            st.message = ex.message;
+            st.failures = ex.consecutive_failures;
+            st.startCount = ex.start_count;
+            st.runtimeMs = ex.total_runtime_ms;
 
             int stable = ex.start_count - ex.crash_count;
             if (stable < 0) stable = 0;
             if (ex.start_count == 0) {
-                maps.healthMap[ex.indexid] = 0.0;
+                st.health = 0.0;
             } else {
-                maps.healthMap[ex.indexid] = static_cast<double>(stable + 1) /
-                                             static_cast<double>(ex.start_count + 2);
+                st.health = static_cast<double>(stable + 1) /
+                            static_cast<double>(ex.start_count + 2);
             }
         }
         return maps;
