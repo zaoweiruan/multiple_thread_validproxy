@@ -222,3 +222,9 @@
 - 4 处 reader PRAGMA 合并、`query_only`/cache 统一（WAL 移除已完成）。
 - P0 的 N≥20 冷启动/RAMMap 缓存驱逐/RSS/409-vs-146k 双样本；Release 冷/暖各 1 次已测，但未满足 N≥20。
 - 单 map 完成后再用 P0 数据确认 p50/p95 与是否需要索引视图。
+### 修复记录（2026-12-10）：订阅列表始终为空
+
+- 现象：首屏订阅列表为空。
+- 根因：`SubscriptionPanel::loadSubscriptions(subs, counts, validCounts)` 的三参重载在编辑时丢失了末尾的 `updateSubscriptionList(subs, proxyCounts, &validProxyCounts_)` 调用，只设置了 valid 计数；`SubListLoaded` 事件虽到达（日志 subs=2），面板从未把数据装进列表模型。
+- 修复：恢复 `updateSubscriptionList(...)` 调用；移除临时诊断日志。
+- 验证：sandbox 启动 `subList display=3`（All + 2 订阅）；非 UI 72/72（166.88 s）；`build-and-test.bat` EXIT 0（275.46 s）。

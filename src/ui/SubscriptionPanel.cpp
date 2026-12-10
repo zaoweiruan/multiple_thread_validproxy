@@ -287,6 +287,7 @@ void SubscriptionPanel::loadSubscriptions(const std::vector<db::models::Subitem>
         // Async path always supplies counts; never query on the UI thread.
         validProxyCounts_.clear();
     }
+    updateSubscriptionList(subs, proxyCounts, &validProxyCounts_);
  }
 
  std::string SubscriptionPanel::formatUpdateTime(const std::string& updatetime) {
