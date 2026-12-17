@@ -127,6 +127,10 @@ private:
     std::vector<db::models::Profileitem> allProxies_;  // Unfiltered list for search
     uint64_t allProxiesGen_ = 0;  // incremented when allProxies_ is replaced
     uint64_t proxiesGen_ = 0;      // generation that proxies_ currently holds
+    // True only while proxies_ is the full unfiltered allProxies_ copy. A
+    // filtered subset shares the same generation, so the generation alone
+    // cannot decide whether "All" needs a copy (2026-12-10 fix).
+    bool proxiesFull_{false};
     std::string currentSubId_;  // Track current subscription filter for reload
     // True once a load path has populated allProxies_/exItems_/model maps;
     // gates the in-memory fast path of applySubscriptionFilter().

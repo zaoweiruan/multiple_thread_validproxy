@@ -228,3 +228,9 @@
 - 根因：`SubscriptionPanel::loadSubscriptions(subs, counts, validCounts)` 的三参重载在编辑时丢失了末尾的 `updateSubscriptionList(subs, proxyCounts, &validProxyCounts_)` 调用，只设置了 valid 计数；`SubListLoaded` 事件虽到达（日志 subs=2），面板从未把数据装进列表模型。
 - 修复：恢复 `updateSubscriptionList(...)` 调用；移除临时诊断日志。
 - 验证：sandbox 启动 `subList display=3`（All + 2 订阅）；非 UI 72/72（166.88 s）；`build-and-test.bat` EXIT 0（275.46 s）。
+### 修复记录（2026-12-10）：点击「全部」不刷新代理列表
+
+- 现象：从某个订阅切到「全部」时，代理列表仍显示原订阅的子集。
+- 根因：`applySubscriptionFilter` 的过滤分支把 `proxiesGen_` 设为 `allProxiesGen_`，使「全部」分支的 `proxiesGen_ != allProxiesGen_` 判定为假，跳过 `proxies_ = allProxies_`。过滤子集与全量缓存共享同一 generation，仅凭 generation 无法区分。
+- 修复：新增 `proxiesFull_` 标记；仅当 `proxies_` 确实是全量副本时才允许跳过复制。过滤/搜索分支设为 false，全量/搜索清空分支设为 true；缓存替换时强制重置。
+- 验证：非 UI 72/72（202.37 s）；`build-and-test.bat` EXIT 0（270.45 s）。

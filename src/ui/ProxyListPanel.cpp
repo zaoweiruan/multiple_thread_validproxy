@@ -149,6 +149,7 @@ void ProxyListPanel::updateProxyList(const std::vector<db::models::Profileitem>&
     exItems_ = exItems;
 
     proxiesGen_ = allProxiesGen_;
+    proxiesFull_ = true;
 
     model_->setData(&proxies_, &exItems_);
     model_->Reset(0);
@@ -210,6 +211,10 @@ void ProxyListPanel::loadProxies(std::vector<db::models::Profileitem> proxies,
     model_->setMaps(std::move(maps));
     cacheReady_ = true;
     ++allProxiesGen_;
+    // proxies_ still holds the previous generation's data (or is empty); force
+    // the first applySubscriptionFilter() to install the new cache.
+    proxiesFull_ = false;
+    proxiesGen_ = 0;
 
     if (!applyFilter) {
         // Startup parallel load: keep the cache but wait for the first
@@ -370,9 +375,10 @@ void ProxyListPanel::applySubscriptionFilter(const std::string& subId) {
         // that switch back to "All" repeatedly). The generation check makes
         // the skip safe: allProxies_ only changes on a full reload, which
         // increments allProxiesGen_.
-        if (proxiesGen_ != allProxiesGen_) {
+        if (!proxiesFull_ || proxiesGen_ != allProxiesGen_) {
             proxies_ = allProxies_;
             proxiesGen_ = allProxiesGen_;
+            proxiesFull_ = true;
         }
     } else {
         proxies_.clear();
@@ -381,7 +387,8 @@ void ProxyListPanel::applySubscriptionFilter(const std::string& subId) {
                 proxies_.push_back(p);
             }
         }
-        proxiesGen_ = allProxiesGen_;  // proxies_ is a filtered subset of this generation
+        proxiesGen_ = allProxiesGen_;
+        proxiesFull_ = false;
     }
 
     sortState_.column = -1;
@@ -983,6 +990,8 @@ void ProxyListPanel::onSelectionChanged(wxDataViewEvent& event) {
 void ProxyListPanel::filterBySearch(const wxString& query) {
     if (query.IsEmpty()) {
         proxies_ = allProxies_;  // Restore unfiltered list
+        proxiesFull_ = true;
+        proxiesGen_ = allProxiesGen_;
     } else {
         std::string q = query.Lower().ToStdString();
         proxies_.clear();
@@ -994,6 +1003,8 @@ void ProxyListPanel::filterBySearch(const wxString& query) {
                 proxies_.push_back(p);
             }
         }
+        proxiesFull_ = false;
+        proxiesGen_ = allProxiesGen_;
     }
 
     // Update model and reset view (preserving sort state if active).
