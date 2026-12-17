@@ -1510,6 +1510,12 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
 
     STARTUPINFOA si = {};
     si.cb = sizeof(si);
+    // Give the proxy's own console a stable title that includes the listening
+    // port, so multiple standalone proxies are distinguishable in the taskbar.
+    // lpTitle is honoured for CREATE_NEW_CONSOLE (ignored otherwise).
+    std::string consoleTitle = "validproxy standalone proxy 127.0.0.1:" +
+                               std::to_string(socksPort);
+    si.lpTitle = const_cast<char*>(consoleTitle.c_str());
     PROCESS_INFORMATION pi = {};
 
     std::vector<char> cmdBuf(cmd.begin(), cmd.end());
