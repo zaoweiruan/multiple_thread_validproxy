@@ -508,10 +508,16 @@ void AppController::importProxiesFromFileAsync(const std::filesystem::path& file
             local.skipped = result.skipped;
             local.skippedOtherSub = result.skippedOtherSub;
             local.failed = result.failed;
-            for (const std::string& sample : result.invalidSamples) {
-                task::TaskFailure failure;
-                failure.name = sample;
-                local.failures.push_back(failure);
+            for (const task::TaskFailure& fp : result.failedProxies) {
+                local.failures.push_back(fp);
+            }
+            if (local.failures.empty()) {
+                // Fallback for older/edge paths: keep the legacy samples.
+                for (const std::string& sample : result.invalidSamples) {
+                    task::TaskFailure failure;
+                    failure.name = sample;
+                    local.failures.push_back(failure);
+                }
             }
             ctx.addStats(local);
 

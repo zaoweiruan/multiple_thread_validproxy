@@ -38,14 +38,16 @@ namespace {
 
 
     // Pre-filter invalid proxies using checkRequired() + network validation
-    bool isValidProxy(const db::models::Profileitem& p) {
+    bool isValidProxy(const db::models::Profileitem& p, std::string* reason = nullptr) {
         try {
             p.checkRequired();
         } catch (const std::exception& e) {
+            if (reason != nullptr) *reason = std::string("地址或端口无效: ") + e.what();
             Logger::write("SKIP: " + p.address + ":" + p.port + " - " + e.what(), LogLevel::INFO);
             return false;
         }
         if (!p.network.empty() && !utils::isValidNetwork(p.network)) {
+            if (reason != nullptr) *reason = "网络类型无效: " + p.network;
             Logger::write("SKIP: " + p.address + ":" + p.port + " - invalid network: '" + p.network + "'", LogLevel::WARN);
             return false;
         }
@@ -53,21 +55,25 @@ namespace {
             // Binary garbage in Security (cipher) / Id (password) can never be
             // injected into xray - reject before insert, matching the dedup
             // phase's deduplicateConfigErrorPhase check.
+            if (reason != nullptr) *reason = "加密方式或凭据包含不可打印字符";
             Logger::write("SKIP: " + p.address + ":" + p.port + " - non-printable Security/Id (cannot build xray config)", LogLevel::WARN);
             return false;
         }
         if (!utils::isPublicAddress(p.address)) {
+            if (reason != nullptr) *reason = "地址不是公网 IP";
             Logger::write("SKIP: " + p.address + ":" + p.port + " - private/invalid address", LogLevel::WARN);
             return false;
         }
         if (p.configtype == "1" || p.configtype == "5") {
             if (!utils::isValidUuid(p.id)) {
+                if (reason != nullptr) *reason = "UUID 格式无效";
                 Logger::write("SKIP: " + p.address + ":" + p.port + " - invalid UUID format", LogLevel::WARN);
                 return false;
             }
         }
         if (p.configtype == "3") {
             if (!utils::isSupportedSsCipher(p.security)) {
+                if (reason != nullptr) *reason = "不支持的 SS 加密方式: " + p.security;
                 Logger::write("SKIP: " + p.address + ":" + p.port + " - unsupported SS cipher: '" + p.security + "'", LogLevel::WARN);
                 return false;
             }
@@ -919,12 +925,21 @@ bool SubitemUpdaterV2::updateProfileItems(const std::string& subid,
     validIndices.reserve(profiles.size());
     for (std::size_t i = 0; i < profiles.size(); ++i) {
         const db::models::Profileitem& p = profiles[i];
-        if (isValidProxy(p)) {
+        std::string invalidReason;
+        if (isValidProxy(p, &invalidReason)) {
             validIndices.push_back(i);
         } else if (stats != nullptr) {
             ++stats->invalid;
             if (stats->invalidSamples.size() < 10) {
                 stats->invalidSamples.push_back(p.address + ":" + p.port);
+            }
+            if (stats->failureDetails.size() < 200) {
+                task::TaskFailure failure;
+                failure.name = p.address + ":" + p.port;
+                failure.id = p.id;
+                failure.line = p.sourceLine;
+                failure.reason = invalidReason;
+                stats->failureDetails.push_back(failure);
             }
         }
     }
@@ -1098,7 +1113,17 @@ bool SubitemUpdaterV2::updateProfileItems(const std::string& subid,
                 sqlite3_bind_int(exStmt, 6, 0);
                 sqlite3_step(exStmt);
             } else {
-                if (stats != nullptr) ++stats->failed;
+                if (stats != nullptr) {
+                    ++stats->failed;
+                    if (stats->failureDetails.size() < 200) {
+                        task::TaskFailure failure;
+                        failure.name = p.address + ":" + p.port;
+                        failure.id = p.id;
+                        failure.line = p.sourceLine;
+                        failure.reason = std::string("写入数据库失败: ") + sqlite3_errmsg(db_);
+                        stats->failureDetails.push_back(failure);
+                    }
+                }
                 Logger::write("ERROR: Insert failed for " + p.indexid + " - " +
                                   sqlite3_errmsg(db_),
                               LogLevel::ERR);

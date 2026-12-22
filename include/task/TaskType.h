@@ -59,6 +59,8 @@ const char* taskTypeToString(TaskType t);
 struct TaskFailure {
     std::string name;   // human-readable name (SubItem.Remarks); may be empty
     std::string id;     // stable identifier (SubItem.Id)
+    long line = 0;      // source line for proxy-import failures (0 = unknown)
+    std::string reason; // human-readable failure hint (optional)
 };
 
 struct TaskStats {

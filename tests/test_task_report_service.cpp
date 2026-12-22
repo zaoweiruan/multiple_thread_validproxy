@@ -236,6 +236,26 @@ TEST_F(TaskReportServiceTest, FormatReportOmitsFailedSectionWhenNoFailures) {
     EXPECT_EQ(r.find("---- failed subscriptions ----"), std::string::npos);
 }
 
+TEST_F(TaskReportServiceTest, FormatReportListsFailedProxiesWithId) {
+    task::TaskHandle h; h.taskId = "t9"; h.type = task::TaskType::IMPORT_PROXY_FILE;
+    h.status = task::TaskStatus::COMPLETED;
+    task::TaskStats st{1, 0, 0, 1};
+    const std::string proxyId = "11111111-1111-1111-1111-111111111111";
+    task::TaskFailure failure;
+    failure.name = "1.2.3.4:443";
+    failure.id = proxyId;
+    failure.line = 74;
+    failure.reason = "vmess JSON 语法错误";
+    st.failures.push_back(failure);
+    const std::string r = svc_.formatReport(h, st, "");
+    const std::size_t header = r.find("---- failed proxies ----");
+    ASSERT_NE(header, std::string::npos);
+    EXPECT_NE(r.find("line 74: 1.2.3.4:443 id: " + proxyId +
+                     " — vmess JSON 语法错误"),
+              std::string::npos);
+    EXPECT_EQ(r.find("---- failed subscriptions ----"), std::string::npos);
+}
+
 TEST_F(TaskReportServiceTest, PublishWritesFileAndIndexes) {
     task::TaskHandle h; h.taskId = "t2"; h.status = task::TaskStatus::FAILED; h.error = "boom";
     task::TaskStats st{5, 3, 2, 0};

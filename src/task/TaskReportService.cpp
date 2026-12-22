@@ -127,15 +127,27 @@ std::string TaskReportService::formatReport(const task::TaskHandle& handle,
             << " | insertedProxies: " << stats.profilesInserted << "\n";
     }
 
-    // ── failed subscription identities (update tasks, 2026-11-26) ──
-    if (!stats.failures.empty()) {
-        out << "---- failed subscriptions ----\n";
+    // ── failed identities: subscriptions (update) / proxies (file import) ──
+    const bool importTask = handle.type == task::TaskType::IMPORT_PROXY_FILE;
+    if (!stats.failures.empty() || (importTask && stats.failed > 0)) {
+        out << (importTask ? "---- failed proxies ----\n"
+                           : "---- failed subscriptions ----\n");
         for (const task::TaskFailure& f : stats.failures) {
-            if (!f.name.empty()) {
+            if (importTask) {
+                if (f.line > 0) out << "line " << f.line << ": ";
+                if (!f.name.empty()) out << f.name;
+                if (!f.id.empty()) out << " id: " << f.id;
+                if (!f.reason.empty()) out << " — " << f.reason;
+                out << "\n";
+            } else if (!f.name.empty()) {
                 out << f.name << " (" << f.id << ")\n";
             } else {
                 out << f.id << "\n";
             }
+        }
+        if (importTask && stats.failed > static_cast<int>(stats.failures.size())) {
+            out << "(showing " << stats.failures.size() << " of " << stats.failed
+                << " failed)\n";
         }
     }
 

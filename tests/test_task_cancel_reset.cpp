@@ -52,7 +52,7 @@ TEST(TaskCancelResetGuardTest, EverySubmitResetsCancelFlagOnWorker) {
         bool resetsOnWorker = false;
         bool foundBodyEnd = false;
         // The lambda body closes with an 8-space-indented "}, " line.
-        for (std::size_t j = i + 1; j < lines.size() && j <= i + 60; ++j) {
+        for (std::size_t j = i + 1; j < lines.size() && j <= i + 120; ++j) {
             if (lines[j].find("cancelRequested_ = false;") != std::string::npos) {
                 resetsOnWorker = true;
             }

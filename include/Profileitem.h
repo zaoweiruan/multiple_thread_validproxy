@@ -58,6 +58,7 @@ struct Profileitem {
   
   // 非数据库字段
   int grpcMultiMode = 0;
+  int sourceLine = 0;  // 原始订阅/导入文件行号（1-based；0 = 未知），仅用于失败报告
   // KCP
   int kcpMtu = 1350;
   int kcpTti = 20;

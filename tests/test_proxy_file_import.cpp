@@ -371,6 +371,30 @@ TEST_F(ProxyFileImportServiceTest, InvalidNodesProduceSamples) {
     EXPECT_EQ(r.failed, 1);
     ASSERT_FALSE(r.invalidSamples.empty());
     EXPECT_NE(r.invalidSamples[0].find("192.168.1.10"), std::string::npos);
+    ASSERT_EQ(r.failedProxies.size(), static_cast<std::size_t>(1));
+    EXPECT_EQ(r.failedProxies[0].name, "192.168.1.10:443");
+    EXPECT_EQ(r.failedProxies[0].id, kUuid1);
+    EXPECT_EQ(r.failedProxies[0].line, 1);
+    EXPECT_NE(r.failedProxies[0].reason.find("公网"), std::string::npos);
+}
+
+TEST_F(ProxyFileImportServiceTest, MalformedVmessStillReportsHostPortAndId) {
+    const std::string badJson =
+        "{\"v\":\"2\",\"add\":\"203.0.113.9\",\"port\":\"8443\","
+        "\"id\":\"33333333-3333-3333-3333-333333333333\",\"ps\":\"bad\\q\"}";
+    const std::string content = vlessLine(kUuid1, "1.1.1.1", "443", "ok") + "\n" +
+                                "vmess://" + base64Encode(badJson) + "\n";
+    service::ProxyFileImportService svc = makeService();
+    const service::ProxyFileImportResult r = svc.importFile(makeFile(content), "sub-a");
+
+    ASSERT_EQ(r.status, service::ProxyFileImportResult::Status::Ok) << r.error;
+    EXPECT_EQ(r.success, 1);
+    EXPECT_EQ(r.failed, 1);
+    ASSERT_EQ(r.failedProxies.size(), static_cast<std::size_t>(1));
+    EXPECT_EQ(r.failedProxies[0].name, "203.0.113.9:8443");
+    EXPECT_EQ(r.failedProxies[0].id, "33333333-3333-3333-3333-333333333333");
+    EXPECT_EQ(r.failedProxies[0].line, 2);
+    EXPECT_NE(r.failedProxies[0].reason.find("vmess JSON 语法错误"), std::string::npos);
 }
 
 TEST_F(ProxyFileImportServiceTest, AllInvalidProfilesStillCommit) {

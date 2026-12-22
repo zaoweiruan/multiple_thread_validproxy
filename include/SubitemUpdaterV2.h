@@ -2,6 +2,7 @@
 #define SUBITEM_UPDATER_V2_H
 
 #include <string>
+#include <utility>
 #include <vector>
 #include <sqlite3.h>
 #include <fstream>
@@ -42,6 +43,9 @@ struct ProfileWriteStats {
     bool committed = false;
     bool transactionFailed = false;
     std::vector<std::string> invalidSamples;
+    // Structured failure identities for the task report. Up to 200 entries;
+    // includes invalid pre-filter rejects and insert failures.
+    std::vector<task::TaskFailure> failureDetails;
 };
 
 class SubitemUpdaterV2 {

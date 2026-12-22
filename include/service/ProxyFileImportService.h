@@ -4,11 +4,13 @@
 #include <atomic>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sqlite3.h>
 
 #include "ConfigReader.h"
+#include "task/TaskType.h"
 
 namespace service {
 
@@ -27,6 +29,9 @@ struct ProxyFileImportResult {
     int failedOnly = 0;       // unparsed + insert failures (summary "failed")
     bool committed = false;
     std::vector<std::string> invalidSamples; // up to 10 "address:port"
+    // Up to 200 failed entries for the task report: parser failures + invalid
+    // proxies + insert failures, each with line number and failure hint.
+    std::vector<task::TaskFailure> failedProxies;
     std::string error;        // open-failed / too-large / too-many-nodes /
                               // no-proxies / sub-missing / write-failed
 

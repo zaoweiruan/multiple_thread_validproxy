@@ -56,6 +56,15 @@ struct ParseStats {
 
     // ---- ss 级（仅 ss userInfo :364 调用点写入） ----
     long ssUrlCharCount       = 0;
+
+    // 解析失败/被丢弃的原始行（最多 200 条），供导入任务报告列出失败条目。
+    // 纯观察字段，不参与上面的行级等式。
+    struct FailedLine {
+        long lineNumber = 0;  // 1-based line number in the parsed content
+        std::string rawLine;
+        std::string reason;   // concise failure hint
+    };
+    std::vector<FailedLine> failedLines;
 };
 
 class SubscriptionParser {

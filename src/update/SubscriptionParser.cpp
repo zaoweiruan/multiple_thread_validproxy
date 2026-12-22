@@ -10,6 +10,31 @@ namespace update {
 
 namespace {
 
+void recordFailedLine(ParseStats& stats, long lineNumber,
+                      const std::string& rawLine, const std::string& reason) {
+    constexpr std::size_t kMaxFailedSamples = 200;
+    if (stats.failedLines.size() < kMaxFailedSamples) {
+        ParseStats::FailedLine failed;
+        failed.lineNumber = lineNumber;
+        failed.rawLine = rawLine;
+        failed.reason = reason;
+        stats.failedLines.push_back(failed);
+    }
+}
+
+std::string describeVmessFailure(const std::string& errMsg) {
+    if (errMsg.find("syntax error") != std::string::npos) {
+        return "vmess JSON 语法错误（可能含未转义换行或引号）";
+    }
+    if (errMsg.find("incomplete") != std::string::npos) {
+        return "vmess JSON 不完整";
+    }
+    if (errMsg.find("not JSON") != std::string::npos) {
+        return "vmess 载荷不是合法 JSON";
+    }
+    return "vmess JSON 解析失败";
+}
+
 std::string getJsonValueString(const boost::json::object& obj, const char* key, const char* defaultVal = "") {
     if (!obj.contains(key)) return defaultVal;
     try {
@@ -307,6 +332,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
         }
 
         db::models::Profileitem profile;
+        profile.sourceLine = lineCount;
         profile.subid = subid;
         profile.issub = "1";
 
@@ -321,16 +347,25 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             if (urlChars > 0) ++stats.payloadUrlCharLines;
             stats.payloadNonBase64Chars += countDroppedChars(encoded);
 
-            if (countAlphabetChars(encoded) < 2) { ++stats.vmessSkipEmpty; continue; }
+            if (countAlphabetChars(encoded) < 2) {
+                recordFailedLine(stats, lineCount, line, "vmess 载荷为空或有效字符不足");
+                ++stats.vmessSkipEmpty;
+                continue;
+            }
 
             std::string jsonStr = decodeBase64(encoded);
             if (jsonStr.empty()) {
                 jsonStr = urlDecode(encoded);
             }
-            if (jsonStr.empty()) { ++stats.vmessSkipEmpty; continue; }
+            if (jsonStr.empty()) {
+                recordFailedLine(stats, lineCount, line, "vmess 载荷解码结果为空");
+                ++stats.vmessSkipEmpty;
+                continue;
+            }
 
             bool isJson = (jsonStr.find('{') != std::string::npos && jsonStr.find('}') != std::string::npos);
             bool parseSuccess = false;
+            std::string vmessParseError;
             try {
                 if (!isJson) {
                     throw std::runtime_error("not JSON");
@@ -422,6 +457,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
                     }
                 }
                 if (!parseSuccess) {
+                    vmessParseError = errMsg;
                     if (failureDetailBudget > 0) {
                         --failureDetailBudget;
                         Logger::write("WARN: vmess parse failed [subid=" + subid +
@@ -430,11 +466,15 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
                     }
                 }
             }
-            if (!parseSuccess) { ++stats.vmessFailParse; continue; }
+            if (!parseSuccess) {
+                recordFailedLine(stats, lineCount, line, describeVmessFailure(vmessParseError));
+                ++stats.vmessFailParse;
+                continue;
+            }
         } else if (line.find("vless://") == 0) {
             std::string uri = line.substr(8);
             size_t atPos = uri.find('@');
-            if (atPos == std::string::npos) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[0]; continue; }
+            if (atPos == std::string::npos) { recordFailedLine(stats, lineCount, line, "vless 缺少 @，无法解析用户 ID"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[0]; continue; }
 
             profile.configtype = "5";
             profile.configversion = "2";
@@ -456,7 +496,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             std::pair<std::string, std::string> addrPort = parseAddressPort(addrPart);
             std::string addr = addrPort.first;
             std::string port = addrPort.second;
-            if (addr.empty()) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[0]; continue; }
+            if (addr.empty()) { recordFailedLine(stats, lineCount, line, "vless 主机或端口为空"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[0]; continue; }
             profile.address = addr;
             if (!profile.address.empty() && profile.address.back() == '/') {
                 profile.address.pop_back();
@@ -528,7 +568,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
                     }
                 }
             }
-            if (atPos == std::string::npos) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1]; continue; }
+            if (atPos == std::string::npos) { recordFailedLine(stats, lineCount, line, "ss 缺少 @，无法解析主机"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1]; continue; }
 
             profile.configtype = "3";
             profile.configversion = "2";
@@ -544,7 +584,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             std::pair<std::string, std::string> addrPort2 = parseAddressPort(hostInfo);
             std::string addr = addrPort2.first;
             std::string portWithParams = addrPort2.second;
-            if (addr.empty()) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1]; continue; }
+            if (addr.empty()) { recordFailedLine(stats, lineCount, line, "ss 主机或端口为空"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1]; continue; }
             profile.address = addr;
             if (!profile.address.empty() && profile.address.back() == '/') {
                 profile.address.pop_back();
@@ -658,6 +698,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             size_t methodPos = decodedInfo.find(':');
             if (methodPos == std::string::npos) {
                 // No "method:password" separator -> malformed link, drop node.
+                recordFailedLine(stats, lineCount, line, "ss 用户信息缺少 method:password");
                 ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1];
                 continue;
             }
@@ -667,6 +708,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
                 !utils::isPrintableAscii(method) || !utils::isPrintableAscii(password)) {
                 // Binary garbage (e.g. base64 of a URL-encoded username) can
                 // never form a usable shadowsocks cipher/password -> drop node.
+                recordFailedLine(stats, lineCount, line, "ss 加密方式或密码非法");
                 ++stats.droppedMalformedLine; ++stats.droppedByProtocol[1];
                 continue;
             }
@@ -675,7 +717,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
         } else if (line.find("trojan://") == 0) {
             std::string uri = line.substr(9);  // "trojan://" is 9 chars
             size_t atPos = uri.find('@');
-            if (atPos == std::string::npos) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[2]; continue; }
+            if (atPos == std::string::npos) { recordFailedLine(stats, lineCount, line, "trojan 缺少 @，无法解析密码"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[2]; continue; }
 
             profile.configtype = "6";
             profile.configversion = "2";
@@ -696,7 +738,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             std::pair<std::string, std::string> addrPort3 = parseAddressPort(addrPart);
             std::string addr = addrPort3.first;
             std::string port = addrPort3.second;
-            if (addr.empty()) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[2]; continue; }
+            if (addr.empty()) { recordFailedLine(stats, lineCount, line, "trojan 主机或端口为空"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[2]; continue; }
             profile.address = addr;
             if (!profile.address.empty() && profile.address.back() == '/') {
                 profile.address.pop_back();
@@ -744,7 +786,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
         } else if (line.find("hysteria2://") == 0 || line.find("hy2://") == 0) {
             std::string uri = line.find("hysteria2://") == 0 ? line.substr(12) : line.substr(5);
             size_t atPos = uri.find('@');
-            if (atPos == std::string::npos) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[3]; continue; }
+            if (atPos == std::string::npos) { recordFailedLine(stats, lineCount, line, "hysteria2 缺少 @，无法解析认证信息"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[3]; continue; }
 
             profile.configtype = "7";
             profile.configversion = "2";
@@ -763,7 +805,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
             std::string addrPart = (qPos != std::string::npos) ? hostPart.substr(0, qPos) : hostPart;
 
             size_t colonPos = addrPart.find(':');
-            if (colonPos == std::string::npos) { ++stats.droppedMalformedLine; ++stats.droppedByProtocol[3]; continue; }
+            if (colonPos == std::string::npos) { recordFailedLine(stats, lineCount, line, "hysteria2 缺少端口"); ++stats.droppedMalformedLine; ++stats.droppedByProtocol[3]; continue; }
             profile.address = addrPart.substr(0, colonPos);
             if (!profile.address.empty() && profile.address.back() == '/') {
                 profile.address.pop_back();
@@ -814,6 +856,7 @@ std::vector<db::models::Profileitem> SubscriptionParser::parse(const std::string
                 profile.extra.erase(profile.extra.begin());
             }
         } else {
+            recordFailedLine(stats, lineCount, line, "无法识别的协议或格式");
             ++stats.unrecognizedLines;
             continue;
         }
