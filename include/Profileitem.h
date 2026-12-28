@@ -346,6 +346,13 @@ struct Profileitem {
   }
 };
 
+// Result of ProfileitemDAO::updateSubIdByIndexIds().
+struct UpdateSubIdResult {
+  bool ok = false;
+  bool targetExists = true;
+  int updatedCount = 0;
+};
+
 class ProfileitemDAO {
 private:
   sqlite3* db_;
@@ -364,6 +371,11 @@ public:
   bool deleteByIndexId(const std::string& indexId);
    bool deleteByIndexIdNoTx(const std::string& indexId);
    bool deleteByIndexIdsNoTx(const std::vector<std::string>& indexIds);
+   // Moves the given proxies to targetSubId in a single transaction (chunked by 500).
+   // Returns {false,false,0} for null db / empty target / missing target subscription,
+   // {true,true,0} for an empty (after normalization) indexIds list.
+   UpdateSubIdResult updateSubIdByIndexIds(const std::vector<std::string>& indexIds,
+                                           const std::string& targetSubId);
 };
 
 } // namespace models

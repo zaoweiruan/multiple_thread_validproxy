@@ -6,6 +6,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <optional>
 
 namespace db {
@@ -307,6 +308,147 @@ bool ProfileitemDAO::deleteByIndexIdsNoTx(const std::vector<std::string>& indexI
     }
 
     return allOk;
+}
+
+UpdateSubIdResult ProfileitemDAO::updateSubIdByIndexIds(
+    const std::vector<std::string>& indexIds,
+    const std::string& targetSubId) {
+    UpdateSubIdResult result;
+    if (db_ == nullptr) {
+        result.ok = false;
+        result.targetExists = false;
+        result.updatedCount = 0;
+        return result;
+    }
+    if (targetSubId.empty()) {
+        result.ok = false;
+        result.targetExists = false;
+        result.updatedCount = 0;
+        return result;
+    }
+
+    // Deduplicate and drop empty ids while preserving input order.
+    std::vector<std::string> uniqueIds;
+    uniqueIds.reserve(indexIds.size());
+    std::unordered_set<std::string> seen;
+    for (const std::string& id : indexIds) {
+        if (id.empty()) {
+            continue;
+        }
+        if (seen.insert(id).second) {
+            uniqueIds.push_back(id);
+        }
+    }
+    if (uniqueIds.empty()) {
+        result.ok = true;
+        result.targetExists = true;
+        result.updatedCount = 0;
+        return result;
+    }
+
+    char* errMsg = nullptr;
+    if (sqlite3_exec(db_, "BEGIN IMMEDIATE;", nullptr, nullptr, &errMsg) != SQLITE_OK) {
+        Logger::write("updateSubIdByIndexIds: BEGIN IMMEDIATE failed: " +
+                      std::string(errMsg ? errMsg : "unknown"), LogLevel::ERR);
+        sqlite3_free(errMsg);
+        result.ok = false;
+        result.targetExists = true;
+        result.updatedCount = 0;
+        return result;
+    }
+
+    {
+        sqlite3_stmt* stmt = nullptr;
+        const char* checkSql = "SELECT 1 FROM SubItem WHERE Id = ? LIMIT 1;";
+        if (sqlite3_prepare_v2(db_, checkSql, -1, &stmt, nullptr) != SQLITE_OK) {
+            Logger::write("updateSubIdByIndexIds: target check prepare error: " +
+                          std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            result.ok = false;
+            result.targetExists = true;
+            result.updatedCount = 0;
+            return result;
+        }
+        sqlite3_bind_text(stmt, 1, targetSubId.c_str(), -1, SQLITE_TRANSIENT);
+        const int stepRc = sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        if (stepRc != SQLITE_ROW) {
+            sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+            result.ok = false;
+            result.targetExists = false;
+            result.updatedCount = 0;
+            return result;
+        }
+    }
+
+    const int CHUNK_SIZE = 500;
+    bool allOk = true;
+    int totalUpdated = 0;
+    for (int offset = 0; offset < static_cast<int>(uniqueIds.size()); offset += CHUNK_SIZE) {
+        const int end = std::min(offset + CHUNK_SIZE, static_cast<int>(uniqueIds.size()));
+        const int chunkLen = end - offset;
+
+        std::string placeholders;
+        for (int i = 0; i < chunkLen; ++i) {
+            if (i > 0) {
+                placeholders += ",";
+            }
+            placeholders += "?";
+        }
+
+        const std::string sql =
+            "UPDATE ProfileItem SET Subid = ? "
+            "WHERE (Subid IS NULL OR Subid != ?) "
+            "AND IndexId IN (" + placeholders + ");";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+            Logger::write("updateSubIdByIndexIds prepare error: " +
+                          std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
+            allOk = false;
+            break;
+        }
+        sqlite3_bind_text(stmt, 1, targetSubId.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, targetSubId.c_str(), -1, SQLITE_TRANSIENT);
+        for (int i = 0; i < chunkLen; ++i) {
+            sqlite3_bind_text(stmt, 3 + i, uniqueIds[offset + i].c_str(), -1, SQLITE_TRANSIENT);
+        }
+        const int rc = sqlite3_step(stmt);
+        if (rc != SQLITE_DONE) {
+            Logger::write("updateSubIdByIndexIds step error: " +
+                          std::string(sqlite3_errmsg(db_)), LogLevel::ERR);
+            allOk = false;
+        } else {
+            totalUpdated += sqlite3_changes(db_);
+        }
+        sqlite3_finalize(stmt);
+        if (!allOk) {
+            break;
+        }
+    }
+
+    if (!allOk) {
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        result.ok = false;
+        result.targetExists = true;
+        result.updatedCount = 0;
+        return result;
+    }
+
+    if (sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, &errMsg) != SQLITE_OK) {
+        Logger::write("updateSubIdByIndexIds: COMMIT failed: " +
+                      std::string(errMsg ? errMsg : "unknown"), LogLevel::ERR);
+        sqlite3_free(errMsg);
+        sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+        result.ok = false;
+        result.targetExists = true;
+        result.updatedCount = 0;
+        return result;
+    }
+
+    result.ok = true;
+    result.targetExists = true;
+    result.updatedCount = totalUpdated;
+    return result;
 }
 
 } // namespace models
