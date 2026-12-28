@@ -108,6 +108,25 @@ struct UnifiedMonitorRow {
     std::string lastError;    // pool: last probe error; standalone: empty
 };
 
+// Result status of AppController::moveProxiesToSubscription (drag-and-drop
+// move of selected proxies to another subscription).
+enum class MoveProxiesStatus {
+    Ok,
+    Busy,
+    InvalidTarget,
+    DbError
+};
+
+struct MoveProxiesOutcome {
+    MoveProxiesStatus status = MoveProxiesStatus::Ok;
+    int requestedCount = 0;
+    int movedCount = 0;
+    // Only when status == Ok: requestedCount - movedCount (includes proxies
+    // already in the target subscription and rows that no longer exist).
+    // Busy/DbError -> 0, InvalidTarget -> requestedCount.
+    int skippedCount = 0;
+};
+
 class AppController {
 public:
   AppController(sqlite3* db, const config::AppConfig& cfg);
@@ -149,6 +168,12 @@ bool setUiLanguage(i18n::Language lang);
    // Subscription remarks (display name) for subId; "" when unknown/empty.
    std::string getSubscriptionRemarks(const std::string& subId);
    void loadSubscriptionsAsync(wxEvtHandler* handler);
+   // Synchronously moves the given proxies (ProfileItem.Subid) to targetSubId.
+   // Uses an independent SQLite write connection (ProxyMoveService) serialized
+   // by dbWriteMutex_; refuses while isBusy() is true or the handle is in-memory.
+   MoveProxiesOutcome moveProxiesToSubscription(
+       const std::vector<std::string>& indexIds,
+       const std::string& targetSubId);
    bool updateSubscriptionEnabled(const std::string& id, bool enabled);
   bool updateSubitem(const db::models::Subitem& sub);
     bool deleteSubscription(const std::string& subId);
@@ -374,6 +399,15 @@ private:
   // Guards config_ against saveConfig() racing the background silent probe's
   // config snapshot (doTestOnlineProxies takes the snapshot under this mutex).
   mutable std::mutex configMutex_;
+  // Serializes database write transactions across the background writers
+  // (probeThread_ doTestOnlineProxies, exitListener_ FinalizeFn/TakeoverFn,
+  // adoptDanglingStandaloneProxies) and the synchronous drag-and-drop move
+  // transaction. Only held around the DB statements, never across modal/UI
+  // waits.
+  std::mutex dbWriteMutex_;
+  // Monotonic request sequence for loadSubscriptionsAsync; carried by
+  // SubListLoadedEvent so MainFrame can ignore stale deliveries.
+  std::atomic<std::uint64_t> subListRequestSeq_{0};
   std::atomic<bool> cancelRequested_{false};
   std::atomic<bool> isRunning_{false};
   std::atomic<int> currentTaskType_{0}; // task::TaskType as int

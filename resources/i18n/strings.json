@@ -947,6 +947,56 @@
       "en": "Operation in progress"
     },
     {
+      "id": "ProxyList.Dialog.MoveTitle",
+      "zh": "移动代理",
+      "en": "Move Proxies"
+    },
+    {
+      "id": "ProxyList.Status.DraggingProxies",
+      "zh": "将移动 {} 个选中代理",
+      "en": "Moving {} selected proxies"
+    },
+    {
+      "id": "ProxyList.Status.MovingProxies",
+      "zh": "正在移动 {} 个代理到「{}」…",
+      "en": "Moving {} proxies to “{}”…"
+    },
+    {
+      "id": "ProxyList.Status.MoveSuccess",
+      "zh": "已移动 {} 个代理到「{}」，跳过 {} 个",
+      "en": "Moved {} proxies to “{}” ({} skipped)"
+    },
+    {
+      "id": "ProxyList.Status.MoveNone",
+      "zh": "未移动任何代理（可能已在目标订阅中或已不存在）",
+      "en": "No proxies were moved (they may already belong to the target subscription or no longer exist)"
+    },
+    {
+      "id": "ProxyList.Move.Busy",
+      "zh": "任务队列有任务（执行中或排队），无法移动代理，请先清理队列",
+      "en": "The task queue is busy (a task is running or queued); clear the queue before moving proxies"
+    },
+    {
+      "id": "ProxyList.Move.InvalidTarget",
+      "zh": "目标订阅不存在，无法移动代理",
+      "en": "The target subscription does not exist; cannot move proxies"
+    },
+    {
+      "id": "ProxyList.Move.DbError",
+      "zh": "移动代理时数据库写入失败，请查看日志",
+      "en": "Failed to write to the database while moving proxies; see the log"
+    },
+    {
+      "id": "ProxyList.Hint.InvalidTarget",
+      "zh": "不能放到「全部」行，请拖到具体订阅行",
+      "en": "Drop onto a specific subscription, not the All row"
+    },
+    {
+      "id": "ProxyList.Hint.EmptySubscription",
+      "zh": "该订阅暂无代理，请先添加订阅",
+      "en": "This subscription has no proxies yet; add a subscription first"
+    },
+    {
       "id": "ProxyList.Message.Exported",
       "zh": "导出{}个有效代理至文件{}",
       "en": "Exported {} valid proxies to {}"

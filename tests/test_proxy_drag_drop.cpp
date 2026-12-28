@@ -1,18 +1,22 @@
 // Unit tests for drag-and-drop proxy move:
 //   - ProxyDragDropPayload: encode/decode/normalize, limits and control-char guards
 //   - ProfileitemDAO::updateSubIdByIndexIds: transactional chunked move semantics
+//   - ProxyMoveService::executeMove: independent writer connection + concurrency
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "Profileitem.h"
 #include "ProxyDragDropPayload.h"
+#include "ProxyMoveService.h"
 
 namespace {
 
@@ -472,6 +476,273 @@ TEST_F(ProfileitemDAOMoveTest, FileBackedSqlitePersistsAfterReopen) {
     EXPECT_EQ(rows[1].second, "B");
     EXPECT_EQ(rows[2].first, "p3");
     EXPECT_EQ(rows[2].second, "B");
+}
+
+// ---------------------------------------------------------------------------
+// ProxyMoveService::executeMove — independent writer connection on file SQLite
+// ---------------------------------------------------------------------------
+
+class ProxyMoveServiceTest : public ::testing::Test {
+protected:
+    std::filesystem::path dbPath_;
+
+    void SetUp() override {
+        static std::atomic<int> sequence{0};
+        const long long stamp =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::filesystem::path tmpDir =
+            std::filesystem::temp_directory_path();
+        dbPath_ = tmpDir / ("validproxy_move_test_" + std::to_string(stamp) +
+                            "_" + std::to_string(sequence.fetch_add(1)) + ".db");
+        std::error_code ec;
+        std::filesystem::remove(dbPath_, ec);
+    }
+
+    void TearDown() override {
+        std::error_code ec;
+        std::filesystem::remove(dbPath_, ec);
+        std::filesystem::remove(dbPath_.string() + "-wal", ec);
+        std::filesystem::remove(dbPath_.string() + "-shm", ec);
+    }
+
+    sqlite3* openConnection(bool enableWal) {
+        sqlite3* db = nullptr;
+        EXPECT_EQ(sqlite3_open(dbPath_.string().c_str(), &db), SQLITE_OK);
+        if (db != nullptr) {
+            sqlite3_busy_timeout(db, 5000);
+            if (enableWal) {
+                execOn(db, "PRAGMA journal_mode=WAL;");
+            }
+        }
+        return db;
+    }
+
+    void execOn(sqlite3* db, const std::string& sql) {
+        char* errMsg = nullptr;
+        ASSERT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &errMsg), SQLITE_OK)
+            << (errMsg ? errMsg : "unknown sqlite error");
+        sqlite3_free(errMsg);
+    }
+
+    void createSchemaAndSeed(int proxyCount, bool enableWal) {
+        sqlite3* db = openConnection(enableWal);
+        ASSERT_NE(db, nullptr);
+        execOn(db,
+            "CREATE TABLE SubItem (Id TEXT PRIMARY KEY, Remarks TEXT, Url TEXT, Enabled INTEGER);"
+            "CREATE TABLE ProfileItem (IndexId TEXT PRIMARY KEY, Subid TEXT, Address TEXT, Port TEXT);"
+            "CREATE TABLE ProfileExItem (IndexId TEXT PRIMARY KEY, Delay TEXT);"
+            "INSERT INTO SubItem (Id, Remarks, Enabled) VALUES "
+            "('A', 'Sub A', 1), ('B', 'Sub B', 1), ('C', 'Sub C', 1);");
+        sqlite3_stmt* stmt = nullptr;
+        ASSERT_EQ(sqlite3_prepare_v2(db,
+            "INSERT INTO ProfileItem (IndexId, Subid) VALUES (?, 'A');",
+            -1, &stmt, nullptr), SQLITE_OK);
+        for (int i = 0; i < proxyCount; ++i) {
+            const std::string id = "p" + std::to_string(i);
+            sqlite3_reset(stmt);
+            sqlite3_clear_bindings(stmt);
+            sqlite3_bind_text(stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+            ASSERT_EQ(sqlite3_step(stmt), SQLITE_DONE);
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+    }
+
+    int countBySub(const std::string& subId) {
+        sqlite3* db = openConnection(false);
+        if (db == nullptr) {
+            return -1;
+        }
+        int count = -1;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db,
+                "SELECT COUNT(*) FROM ProfileItem WHERE Subid = ?;", -1, &stmt,
+                nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(stmt, 1, subId.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_ROW) {
+                count = sqlite3_column_int(stmt, 0);
+            }
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return count;
+    }
+
+    std::string subIdOf(const std::string& indexId) {
+        sqlite3* db = openConnection(false);
+        if (db == nullptr) {
+            return "<open failed>";
+        }
+        std::string out;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db,
+                "SELECT Subid FROM ProfileItem WHERE IndexId = ?;", -1, &stmt,
+                nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(stmt, 1, indexId.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_ROW) {
+                const char* txt =
+                    reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+                out = txt ? txt : "";
+            }
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        return out;
+    }
+};
+
+TEST_F(ProxyMoveServiceTest, ExecuteMovePersistsToFileDatabase) {
+    createSchemaAndSeed(3, false);
+
+    db::models::UpdateSubIdResult res =
+        proxy_move::executeMove(dbPath_.string(), {"p0", "p1", "p2"}, "B");
+    EXPECT_TRUE(res.ok);
+    EXPECT_TRUE(res.targetExists);
+    EXPECT_EQ(res.updatedCount, 3);
+    EXPECT_EQ(subIdOf("p0"), "B");
+    EXPECT_EQ(subIdOf("p1"), "B");
+    EXPECT_EQ(subIdOf("p2"), "B");
+    EXPECT_EQ(countBySub("A"), 0);
+    EXPECT_EQ(countBySub("B"), 3);
+}
+
+TEST_F(ProxyMoveServiceTest, ExecuteMoveMissingTargetReturnsInvalidTarget) {
+    createSchemaAndSeed(1, false);
+
+    db::models::UpdateSubIdResult res =
+        proxy_move::executeMove(dbPath_.string(), {"p0"}, "NOPE");
+    EXPECT_FALSE(res.ok);
+    EXPECT_FALSE(res.targetExists);
+    EXPECT_EQ(res.updatedCount, 0);
+    EXPECT_EQ(subIdOf("p0"), "A");
+}
+
+TEST_F(ProxyMoveServiceTest, ExecuteMoveEmptyPathOrUnopenableReturnsDbErrorShape) {
+    db::models::UpdateSubIdResult emptyPath =
+        proxy_move::executeMove("", {"p0"}, "B");
+    EXPECT_FALSE(emptyPath.ok);
+    EXPECT_TRUE(emptyPath.targetExists);
+    EXPECT_EQ(emptyPath.updatedCount, 0);
+
+    // A non-existent directory makes SQLITE_OPEN_READWRITE fail without
+    // creating a new database file.
+    const std::filesystem::path missingDir =
+        std::filesystem::temp_directory_path() / "validproxy_missing_dir_for_move_test" / "x.db";
+    std::error_code ec;
+    std::filesystem::remove_all(missingDir.parent_path(), ec);
+    db::models::UpdateSubIdResult openFailed =
+        proxy_move::executeMove(missingDir.string(), {"p0"}, "B");
+    EXPECT_FALSE(openFailed.ok);
+    EXPECT_TRUE(openFailed.targetExists);
+    EXPECT_EQ(openFailed.updatedCount, 0);
+}
+
+TEST_F(ProxyMoveServiceTest, ExecuteMoveCountsOnlyRowsActuallyChanged) {
+    createSchemaAndSeed(4, false);
+    // Move p0 already into B so it is skipped, and request a missing id p999.
+    ASSERT_TRUE(proxy_move::executeMove(dbPath_.string(), {"p0"}, "B").ok);
+
+    db::models::UpdateSubIdResult res = proxy_move::executeMove(
+        dbPath_.string(), {"p0", "p1", "p999", "p1"}, "B");
+    EXPECT_TRUE(res.ok);
+    EXPECT_TRUE(res.targetExists);
+    EXPECT_EQ(res.updatedCount, 1);
+    EXPECT_EQ(subIdOf("p0"), "B");
+    EXPECT_EQ(subIdOf("p1"), "B");
+    EXPECT_EQ(subIdOf("p2"), "A");
+    EXPECT_EQ(countBySub("B"), 2);
+}
+
+TEST_F(ProxyMoveServiceTest, ConcurrentReadsAndMovesReportAccurateChanges) {
+    const int kProxies = 200;
+    createSchemaAndSeed(kProxies, true);
+
+    sqlite3* readerDb = openConnection(true);
+    ASSERT_NE(readerDb, nullptr);
+
+    std::atomic<bool> failed{false};
+    std::atomic<int> readIterations{0};
+    const int kReadIterations = 200;
+
+    std::thread reader([&]() {
+        for (int i = 0; i < kReadIterations; ++i) {
+            sqlite3_stmt* stmt = nullptr;
+            if (sqlite3_prepare_v2(readerDb,
+                    "SELECT COUNT(*) FROM ProfileItem;", -1, &stmt,
+                    nullptr) != SQLITE_OK) {
+                failed.store(true);
+                break;
+            }
+            const int stepRc = sqlite3_step(stmt);
+            if (stepRc != SQLITE_ROW || sqlite3_column_int(stmt, 0) != kProxies) {
+                failed.store(true);
+                sqlite3_finalize(stmt);
+                break;
+            }
+            sqlite3_finalize(stmt);
+            readIterations.fetch_add(1);
+        }
+    });
+
+    std::thread writer([&]() {
+        for (int batch = 0; batch < 20; ++batch) {
+            std::vector<std::string> ids;
+            for (int j = 0; j < 10; ++j) {
+                ids.push_back("p" + std::to_string(batch * 10 + j));
+            }
+            const db::models::UpdateSubIdResult res =
+                proxy_move::executeMove(dbPath_.string(), ids, "B");
+            if (!res.ok || !res.targetExists || res.updatedCount != 10) {
+                failed.store(true);
+                break;
+            }
+        }
+    });
+
+    reader.join();
+    writer.join();
+    sqlite3_close(readerDb);
+
+    EXPECT_FALSE(failed.load());
+    EXPECT_EQ(readIterations.load(), kReadIterations);
+    EXPECT_EQ(countBySub("A"), 0);
+    EXPECT_EQ(countBySub("B"), kProxies);
+}
+
+TEST_F(ProxyMoveServiceTest, TwoConcurrentMovesHaveIsolatedChangeCounts) {
+    const int kProxies = 200;
+    createSchemaAndSeed(kProxies, true);
+
+    std::vector<std::string> toB;
+    std::vector<std::string> toC;
+    for (int i = 0; i < kProxies; ++i) {
+        if (i < 100) {
+            toB.push_back("p" + std::to_string(i));
+        } else {
+            toC.push_back("p" + std::to_string(i));
+        }
+    }
+
+    db::models::UpdateSubIdResult resB;
+    db::models::UpdateSubIdResult resC;
+    std::thread threadB([&]() {
+        resB = proxy_move::executeMove(dbPath_.string(), toB, "B");
+    });
+    std::thread threadC([&]() {
+        resC = proxy_move::executeMove(dbPath_.string(), toC, "C");
+    });
+    threadB.join();
+    threadC.join();
+
+    EXPECT_TRUE(resB.ok);
+    EXPECT_TRUE(resB.targetExists);
+    EXPECT_EQ(resB.updatedCount, 100);
+    EXPECT_TRUE(resC.ok);
+    EXPECT_TRUE(resC.targetExists);
+    EXPECT_EQ(resC.updatedCount, 100);
+    EXPECT_EQ(countBySub("A"), 0);
+    EXPECT_EQ(countBySub("B"), 100);
+    EXPECT_EQ(countBySub("C"), 100);
 }
 
 } // namespace

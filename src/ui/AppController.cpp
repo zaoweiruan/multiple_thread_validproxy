@@ -36,6 +36,8 @@ using ui::ScopeGuard;
 #include "ProxyConnectivityVerifier.h"
 #include "ProxyScorer.h"
 #include "StandaloneConfigPort.h"
+#include "ProxyDragDropPayload.h"
+#include "ProxyMoveService.h"
 
 #include <wx/app.h>
 #include <wx/event.h>
@@ -357,14 +359,15 @@ std::string AppController::getSubscriptionRemarks(const std::string& subId) {
 }
 
 void AppController::loadSubscriptionsAsync(wxEvtHandler* handler) {
+    const std::uint64_t requestSeq = ++subListRequestSeq_;
     std::string dbPath = config_.database_path;
 
-    std::thread([dbPath, handler]() {
+    std::thread([dbPath, handler, requestSeq]() {
         sqlite3* readerDb = nullptr;
         if (sqlite3_open(dbPath.c_str(), &readerDb) != SQLITE_OK) {
             Logger::write("sqlite3_open failed for loadSubscriptionsAsync: " + dbPath, LogLevel::ERR);
             if (readerDb) sqlite3_close(readerDb);
-            wxQueueEvent(handler, new SubListLoadedEvent({}, {}));
+            wxQueueEvent(handler, new SubListLoadedEvent({}, {}, {}, requestSeq));
             return;
         }
         sqlite3_busy_timeout(readerDb, 5000);
@@ -392,8 +395,94 @@ void AppController::loadSubscriptionsAsync(wxEvtHandler* handler) {
 
         wxQueueEvent(handler, new SubListLoadedEvent(std::move(subs),
                                                     std::move(proxyCounts),
-                                                    std::move(validCounts)));
+                                                    std::move(validCounts),
+                                                    requestSeq));
     }).detach();
+}
+
+MoveProxiesOutcome AppController::moveProxiesToSubscription(
+    const std::vector<std::string>& indexIds,
+    const std::string& targetSubId) {
+    const std::vector<std::string> uniqueIds =
+        ui::drag_drop::normalizeIndexIds(indexIds);
+    const int requestedCount = static_cast<int>(uniqueIds.size());
+
+    MoveProxiesOutcome outcome;
+    if (requestedCount == 0) {
+        outcome.status = MoveProxiesStatus::Ok;
+        outcome.requestedCount = 0;
+        outcome.movedCount = 0;
+        outcome.skippedCount = 0;
+        return outcome;
+    }
+
+    if (targetSubId.empty()) {
+        outcome.status = MoveProxiesStatus::InvalidTarget;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = requestedCount;
+        return outcome;
+    }
+
+    if (db_ == nullptr) {
+        outcome.status = MoveProxiesStatus::DbError;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = 0;
+        return outcome;
+    }
+
+    if (isBusy()) {
+        outcome.status = MoveProxiesStatus::Busy;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = 0;
+        return outcome;
+    }
+
+    // Only the live main-database filename is used. An in-memory/temporary
+    // handle has an empty filename and maps to DbError; never fall back to
+    // config_.database_path (Spec v1.1 §4.3).
+    const char* dbFilename = sqlite3_db_filename(db_, "main");
+    const std::string dbPath = (dbFilename != nullptr) ? std::string(dbFilename) : std::string();
+    if (dbPath.empty()) {
+        outcome.status = MoveProxiesStatus::DbError;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = 0;
+        return outcome;
+    }
+
+    db::models::UpdateSubIdResult res;
+    {
+        std::lock_guard<std::mutex> lock(dbWriteMutex_);
+        res = proxy_move::executeMove(dbPath, uniqueIds, targetSubId);
+    }
+
+    if (!res.targetExists) {
+        outcome.status = MoveProxiesStatus::InvalidTarget;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = requestedCount;
+        return outcome;
+    }
+    if (!res.ok) {
+        outcome.status = MoveProxiesStatus::DbError;
+        outcome.requestedCount = requestedCount;
+        outcome.movedCount = 0;
+        outcome.skippedCount = 0;
+        return outcome;
+    }
+
+    outcome.status = MoveProxiesStatus::Ok;
+    outcome.requestedCount = requestedCount;
+    outcome.movedCount = res.updatedCount;
+    outcome.skippedCount = requestedCount - res.updatedCount;
+    Logger::write("[ProxyMove] moved=" + std::to_string(outcome.movedCount) +
+                      " requested=" + std::to_string(outcome.requestedCount) +
+                      " targetSubId=" + targetSubId,
+                  LogLevel::INFO);
+    return outcome;
 }
 
 bool AppController::updateSubscriptionEnabled(const std::string& id, bool enabled) {
@@ -1607,7 +1696,10 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
                               + " on SOCKS5 :" + std::to_string(socksPort)
                               + " (process alive, timeout)", LogLevel::WARN);
             }
-            exDao_.updateTestResult(indexId, -1, false, dead ? "process crashed" : "port never ready");
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateTestResult(indexId, -1, false, dead ? "process crashed" : "port never ready");
+            }
             // Release lock before modal dialog — see deadlock note above.
             lock.unlock();
             const std::string msg =
@@ -1647,7 +1739,10 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
         // dead proxy — report the crash instead of a misleading "connectivity FAILED".
         if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
             logCrashReason("port opened then crashed before connectivity test");
-            exDao_.updateTestResult(indexId, -1, false, "process crashed after port ready");
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateTestResult(indexId, -1, false, "process crashed after port ready");
+            }
             lock.unlock();
             const int rc = wxMessageBox(
                 i18n::wx(i18n::StrId::AppController_CrashedBeforeTest),
@@ -1684,7 +1779,10 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
         if (!ok) {
             Logger::write("[StandaloneProxy] Connectivity test FAILED for " + indexId
                           + " on SOCKS5 :" + std::to_string(socksPort), LogLevel::WARN);
-            exDao_.updateTestResult(indexId, -1, false, "connectivity verification failed");
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateTestResult(indexId, -1, false, "connectivity verification failed");
+            }
             // Ask the user whether to keep the (possibly broken) process alive.
             // topWindow_ may be null in headless/CLI runs; wxMessageBox accepts a
             // null parent and still shows the dialog.
@@ -1723,7 +1821,10 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
             Logger::write("[StandaloneProxy] Connectivity test PASSED for " + indexId
                           + " on SOCKS5 :" + std::to_string(socksPort), LogLevel::REPORT);
             // Write startup time into ProfileExItem.message (+<startup time>)
-            exDao_.updateStartupTime(indexId, db_);
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateStartupTime(indexId, db_);
+            }
         }
         if (topWindow_) {
             wxQueueEvent(topWindow_, new StandaloneProxyEvent(
@@ -1740,17 +1841,23 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
         proc::ProcessInspector::processCreationTime(pi.dwProcessId);
     const std::string safeStartedAt =
         startedAt.empty() ? utils::getCurrentTimestampFormatted() : startedAt;
-    int64_t rhId = historyDao_.insertStart(
-        indexId, safeStartedAt, static_cast<int64_t>(pi.dwProcessId), db_);
+    int64_t rhId = -1;
+    {
+        std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+        rhId = historyDao_.insertStart(
+            indexId, safeStartedAt, static_cast<int64_t>(pi.dwProcessId), db_);
+        if (rhId >= 0) {
+            // Record the SOCKS port so a later adoption can recover it when the
+            // on-disk config file is gone. Best effort: a failure here must not
+            // abort a successfully launched proxy.
+            if (!historyDao_.updateSocksPort(rhId, socksPort, db_)) {
+                Logger::write("[StandaloneProxy] Failed to record socks_port for "
+                              + indexId, LogLevel::WARN);
+            }
+        }
+    }
     if (rhId >= 0) {
         runtimeHistoryId_ = rhId;
-        // Record the SOCKS port so a later adoption can recover it when the
-        // on-disk config file is gone. Best effort: a failure here must not
-        // abort a successfully launched proxy.
-        if (!historyDao_.updateSocksPort(rhId, socksPort, db_)) {
-            Logger::write("[StandaloneProxy] Failed to record socks_port for "
-                          + indexId, LogLevel::WARN);
-        }
         const std::string startedAtStr = safeStartedAt;
 
         // Heartbeat/finalize baseline: process may have started before we
@@ -1779,6 +1886,7 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
             // FinalizeFn — backfill ended_at/exit_code/duration
             [this](sqlite3* db, const std::string& idx, int64_t hid,
                    const std::string& endedAt, int exitCode, int64_t durMs) -> bool {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                 return historyDao_.finalizeStop(hid, endedAt, exitCode, durMs, db_);
             },
             // NotifyFn — mark not-running + notify UI
@@ -1930,9 +2038,13 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
                     takeoverPort = takeoverResolution.port;
                     // Append the takeover session row carrying the resolved
                     // port (append semantics: a takeover is a NEW instance).
-                    int64_t newRhId = historyDao_.insertStartWithPort(
-                        indexId, newStartedAt,
-                        static_cast<int64_t>(procs[i].pid), takeoverPort, db_);
+                    int64_t newRhId = -1;
+                    {
+                        std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                        newRhId = historyDao_.insertStartWithPort(
+                            indexId, newStartedAt,
+                            static_cast<int64_t>(procs[i].pid), takeoverPort, db_);
+                    }
                     if (newRhId < 0) {
                         CloseHandle(newHandle);
                         return false;
@@ -1973,6 +2085,7 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
                         [this](sqlite3* db, const std::string& idx, int64_t hid,
                                const std::string& endedAt, int exitCode,
                                int64_t durMs) -> bool {
+                            std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                             return historyDao_.finalizeStop(
                                 hid, endedAt, exitCode, durMs, db_);
                         },
@@ -1996,6 +2109,7 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
                         /*configFileName*/ "",
                         /*heartbeatFn*/ [this](const std::string&, int64_t hid,
                                                int64_t elapsedMs) {
+                            std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                             historyDao_.touchHeartbeat(hid, elapsedMs, db_);
                         },
                         /*baselineElapsedMs*/ takeoverBaselineMs);
@@ -2019,6 +2133,7 @@ bool AppController::startStandaloneProxy(const std::string& indexId, int overrid
             configFileName,  // R6: pass configFileName into the Watcher
             /*heartbeatFn*/ [this](const std::string&, int64_t hid,
                                    int64_t elapsedMs) {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                 historyDao_.touchHeartbeat(hid, elapsedMs, db_);
             },
             /*baselineElapsedMs*/ baselineMs
@@ -2889,50 +3004,56 @@ void AppController::adoptDanglingStandaloneProxies() {
                 } else {
                     bypassStartedAt = utils::getCurrentTimestampFormatted();
                 }
-                int64_t bypassRhId = historyDao_.findInProgressHistory(
-                    indexId, static_cast<int64_t>(procs[i].pid),
-                    bypassStartedAt, db_);
-                // Same rule as the main adoption path: a live row matching
-                // (indexId, pid) belongs to this instance even when its
-                // started_at differs — reuse it and only refresh the
-                // duration instead of appending a duplicate session row.
-                bool reusedHistoryRow = (bypassRhId >= 0);
-                if (bypassRhId < 0) {
-                    bypassRhId = historyDao_.findInProgressHistoryLoose(
-                        indexId, static_cast<int64_t>(procs[i].pid), db_);
-                    reusedHistoryRow = (bypassRhId >= 0);
-                }
+                int64_t bypassRhId = -1;
+                bool reusedHistoryRow = false;
                 bool appendedRow = false;
-                if (bypassRhId < 0) {
-                    // The history table lacks the live record of this instance
-                    // (e.g. another database was selected) — append a new row
-                    // carrying the port so the history stays complete.
-                    bypassRhId = historyDao_.insertStartWithPort(
-                        indexId, bypassStartedAt,
-                        static_cast<int64_t>(procs[i].pid), adoptedPort, db_);
-                    appendedRow = (bypassRhId >= 0);
+                {
+                    std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                    bypassRhId = historyDao_.findInProgressHistory(
+                        indexId, static_cast<int64_t>(procs[i].pid),
+                        bypassStartedAt, db_);
+                    // Same rule as the main adoption path: a live row matching
+                    // (indexId, pid) belongs to this instance even when its
+                    // started_at differs — reuse it and only refresh the
+                    // duration instead of appending a duplicate session row.
+                    reusedHistoryRow = (bypassRhId >= 0);
+                    if (bypassRhId < 0) {
+                        bypassRhId = historyDao_.findInProgressHistoryLoose(
+                            indexId, static_cast<int64_t>(procs[i].pid), db_);
+                        reusedHistoryRow = (bypassRhId >= 0);
+                    }
+                    if (bypassRhId < 0) {
+                        // The history table lacks the live record of this instance
+                        // (e.g. another database was selected) — append a new row
+                        // carrying the port so the history stays complete.
+                        bypassRhId = historyDao_.insertStartWithPort(
+                            indexId, bypassStartedAt,
+                            static_cast<int64_t>(procs[i].pid), adoptedPort, db_);
+                        appendedRow = (bypassRhId >= 0);
+                    }
+                    if (bypassRhId >= 0 && reusedHistoryRow) {
+                        const std::string rowStartedAt =
+                            historyDao_.getStartedAt(bypassRhId, db_);
+                        const std::string durationBase =
+                            rowStartedAt.empty() ? bypassStartedAt : rowStartedAt;
+                        historyDao_.touchHeartbeat(
+                            bypassRhId,
+                            proc::ProcessInspector::durationMsBetween(
+                                durationBase, utils::getCurrentTimestampFormatted()),
+                            db_);
+                    }
+                    // Keep the port authoritative in the history row (it may be
+                    // missing or stale on a reused row).
+                    if (bypassRhId >= 0 &&
+                        !historyDao_.updateSocksPort(bypassRhId, adoptedPort, db_)) {
+                        Logger::write("[StandaloneProxy] Failed to record socks_port for "
+                                      + indexId, LogLevel::WARN);
+                    }
                 }
                 if (bypassRhId < 0) {
                     Logger::write("[StandaloneProxy] Failed to record history row for "
                                   + indexId, LogLevel::WARN);
                     continue;
-                }
-                if (reusedHistoryRow) {
-                    const std::string rowStartedAt =
-                        historyDao_.getStartedAt(bypassRhId, db_);
-                    const std::string durationBase =
-                        rowStartedAt.empty() ? bypassStartedAt : rowStartedAt;
-                    historyDao_.touchHeartbeat(
-                        bypassRhId,
-                        proc::ProcessInspector::durationMsBetween(
-                            durationBase, utils::getCurrentTimestampFormatted()),
-                        db_);
-                }
-                // Keep the port authoritative in the history row (it may be
-                // missing or stale on a reused row).
-                if (!historyDao_.updateSocksPort(bypassRhId, adoptedPort, db_)) {
-                    Logger::write("[StandaloneProxy] Failed to record socks_port for "
-                                  + indexId, LogLevel::WARN);
                 }
                 if (appendedRow) {
                     Logger::write("[StandaloneProxy] Session-started proxy pid="
@@ -3003,46 +3124,51 @@ void AppController::adoptDanglingStandaloneProxies() {
             } else {
                 procStartedAt = utils::getCurrentTimestampFormatted();
             }
-            int64_t rhId = historyDao_.findInProgressHistory(
-                indexId, static_cast<int64_t>(procs[i].pid),
-                procStartedAt, db_);
-            // A row that is still in progress and matches (indexId, pid)
-            // belongs to THIS process instance, even when the started_at
-            // differs: the timestamp has three fallback levels and the
-            // writer's and the reader's "now" are always different instants.
-            // Such a row must be reused (only its duration refreshed) instead
-            // of being closed and duplicated by an append.
-            bool reusedHistoryRow = (rhId >= 0);
-            if (rhId < 0) {
-                rhId = historyDao_.findInProgressHistoryLoose(
-                    indexId, static_cast<int64_t>(procs[i].pid), db_);
+            int64_t rhId = -1;
+            bool reusedHistoryRow = false;
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                rhId = historyDao_.findInProgressHistory(
+                    indexId, static_cast<int64_t>(procs[i].pid),
+                    procStartedAt, db_);
+                // A row that is still in progress and matches (indexId, pid)
+                // belongs to THIS process instance, even when the started_at
+                // differs: the timestamp has three fallback levels and the
+                // writer's and the reader's "now" are always different instants.
+                // Such a row must be reused (only its duration refreshed) instead
+                // of being closed and duplicated by an append.
                 reusedHistoryRow = (rhId >= 0);
-            }
-            if (rhId < 0) {
-                // No live record for this process at all: append a new session
-                // row carrying the resolved port (append-only semantics keep
-                // the history table complete).
-                rhId = historyDao_.insertStartWithPort(
-                    indexId, procStartedAt,
-                    static_cast<int64_t>(procs[i].pid), adoptedPort, db_);
+                if (rhId < 0) {
+                    rhId = historyDao_.findInProgressHistoryLoose(
+                        indexId, static_cast<int64_t>(procs[i].pid), db_);
+                    reusedHistoryRow = (rhId >= 0);
+                }
+                if (rhId < 0) {
+                    // No live record for this process at all: append a new session
+                    // row carrying the resolved port (append-only semantics keep
+                    // the history table complete).
+                    rhId = historyDao_.insertStartWithPort(
+                        indexId, procStartedAt,
+                        static_cast<int64_t>(procs[i].pid), adoptedPort, db_);
+                }
+                if (rhId >= 0 && reusedHistoryRow) {
+                    // Refresh the duration of the reused row against the timestamp
+                    // that row was actually created with (it may differ from this
+                    // scan's fallback value).
+                    const std::string rowStartedAt =
+                        historyDao_.getStartedAt(rhId, db_);
+                    const std::string durationBase =
+                        rowStartedAt.empty() ? procStartedAt : rowStartedAt;
+                    historyDao_.touchHeartbeat(
+                        rhId,
+                        proc::ProcessInspector::durationMsBetween(
+                            durationBase, utils::getCurrentTimestampFormatted()),
+                        db_);
+                }
             }
             if (rhId < 0) {
                 CloseHandle(hProcess);
                 continue;
-            }
-            if (reusedHistoryRow) {
-                // Refresh the duration of the reused row against the timestamp
-                // that row was actually created with (it may differ from this
-                // scan's fallback value).
-                const std::string rowStartedAt =
-                    historyDao_.getStartedAt(rhId, db_);
-                const std::string durationBase =
-                    rowStartedAt.empty() ? procStartedAt : rowStartedAt;
-                historyDao_.touchHeartbeat(
-                    rhId,
-                    proc::ProcessInspector::durationMsBetween(
-                        durationBase, utils::getCurrentTimestampFormatted()),
-                    db_);
             }
             const std::string startedAt = procStartedAt;
 
@@ -3060,6 +3186,7 @@ void AppController::adoptDanglingStandaloneProxies() {
                 [this](sqlite3* db, const std::string&, int64_t hid,
                        const std::string& endedAt, int exitCode,
                        int64_t durMs) -> bool {
+                    std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                     return historyDao_.finalizeStop(hid, endedAt, exitCode, durMs, db_);
                 },
                 [this, adoptedPid](const std::string& idx, int64_t hid) {
@@ -3081,6 +3208,7 @@ void AppController::adoptDanglingStandaloneProxies() {
                 configFileName,
                 /*heartbeatFn*/ [this](const std::string&, int64_t hid,
                                        int64_t elapsedMs) {
+                    std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
                     historyDao_.touchHeartbeat(hid, elapsedMs, db_);
                 },
                 /*baselineElapsedMs*/ proc::ProcessInspector::durationMsBetween(
@@ -3094,9 +3222,12 @@ void AppController::adoptDanglingStandaloneProxies() {
             // the reused-row and the newly-created-row cases (an externally
             // launched process adopted here would otherwise keep a NULL port
             // and be discarded after its config file is deleted).
-            if (!historyDao_.updateSocksPort(rhId, adoptedPort, db_)) {
-                Logger::write("[StandaloneProxy] Failed to record socks_port for adopted "
-                              + indexId, LogLevel::WARN);
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                if (!historyDao_.updateSocksPort(rhId, adoptedPort, db_)) {
+                    Logger::write("[StandaloneProxy] Failed to record socks_port for adopted "
+                                  + indexId, LogLevel::WARN);
+                }
             }
 
             {
@@ -3125,7 +3256,10 @@ void AppController::adoptDanglingStandaloneProxies() {
                           + standalone_adoption::recordVerdictLabel(recordCheck.verdict)
                           + " config=" + configFileName, LogLevel::REPORT);
             // Write startup time into ProfileExItem.message (+<startup time>)
-            exDao_.updateStartupTime(indexId, db_);
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateStartupTime(indexId, db_);
+            }
             // Notify the UI so the history/health columns refresh for the adopted proxy.
             if (topWindow_) {
                 wxQueueEvent(topWindow_, new StandaloneProxyEvent(
@@ -3407,7 +3541,10 @@ bool AppController::injectProxyToPool(const std::string& indexId) {
     if (ok) {
         // 加入代理池意味着代理已被启动并注入 Xray balancer，与独立代理启动
         // 语义一致：刷新 ProfileExItem.message 的启动时间侧（保留测试时间侧）。
-        exDao_.updateStartupTime(indexId, db_);
+        {
+            std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+            exDao_.updateStartupTime(indexId, db_);
+        }
     }
     return ok;
 }
@@ -3823,7 +3960,10 @@ void AppController::doTestOnlineProxies(wxEvtHandler* wxHandler, bool silent) {
                     Logger::write("[OnlineProbe] test failed: " + mon.indexId
                                   + ": socks port unknown", LogLevel::WARN);
                 }
-                exDao_.updateTestResult(mon.indexId, -1, false, "socks port unknown");
+                {
+                    std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                    exDao_.updateTestResult(mon.indexId, -1, false, "socks port unknown");
+                }
                 continue;
             }
 
@@ -3847,7 +3987,10 @@ void AppController::doTestOnlineProxies(wxEvtHandler* wxHandler, bool silent) {
                                   + ": " + r.errorMsg, LogLevel::WARN);
                 }
             }
-            exDao_.updateTestResult(mon.indexId, r.latencyMs, r.success, r.errorMsg);
+            {
+                std::lock_guard<std::mutex> dbLock(dbWriteMutex_);
+                exDao_.updateTestResult(mon.indexId, r.latencyMs, r.success, r.errorMsg);
+            }
         }
 
         // Periodic silent probe: no status-bar chatter, no result dialog — but

@@ -8,6 +8,7 @@
 #include "LogStatistics.h"
 #include <vector>
 #include <unordered_map>
+#include <cstdint>
 #include "Profileitem.h"
 #include "ProfileExItem.h"
 #include "Subitem.h"
@@ -53,6 +54,7 @@ class PoolMembersUpdatedEvent;
 class SubscriptionRefreshEvent;
 class TestOnlineProxiesEvent;
 class ProxyRowsUpdatedEvent;
+class MoveProxiesToSubEvent;
 
 wxDECLARE_EVENT(wxEVT_PROXY_TEST_PROGRESS, ProxyTestProgressEvent);
 wxDECLARE_EVENT(wxEVT_LOG_MESSAGE, LogMessageEvent);
@@ -71,6 +73,7 @@ wxDECLARE_EVENT(wxEVT_POOL_MEMBERS_UPDATED, PoolMembersUpdatedEvent);
 wxDECLARE_EVENT(wxEVT_SUBSCRIPTION_REFRESH, SubscriptionRefreshEvent);
 wxDECLARE_EVENT(wxEVT_TEST_ONLINE_PROXIES, TestOnlineProxiesEvent);
 wxDECLARE_EVENT(wxEVT_PROXY_ROWS_UPDATED, ProxyRowsUpdatedEvent);
+wxDECLARE_EVENT(wxEVT_MOVE_PROXIES_TO_SUB, MoveProxiesToSubEvent);
 
 // ---------------------------------------------------------------
 // ProxyTestProgressEvent — sent during batch testing
@@ -292,22 +295,50 @@ public:
     SubListLoadedEvent(std::vector<db::models::Subitem> subs,
                       std::unordered_map<std::string, int> proxyCounts,
                       std::unordered_map<std::string, int> validCounts =
-                          std::unordered_map<std::string, int>())
+                          std::unordered_map<std::string, int>(),
+                      std::uint64_t requestSeq = 0)
         : wxEvent(0, wxEVT_SUB_LIST_LOADED),
           subs_(std::move(subs)),
           proxyCounts_(std::move(proxyCounts)),
-          validCounts_(std::move(validCounts)) {}
+          validCounts_(std::move(validCounts)),
+          requestSeq_(requestSeq) {}
 
     wxEvent* Clone() const override { return new SubListLoadedEvent(*this); }
 
     std::vector<db::models::Subitem> takeSubs() { return std::move(subs_); }
     std::unordered_map<std::string, int> takeProxyCounts() { return std::move(proxyCounts_); }
     std::unordered_map<std::string, int> takeValidCounts() { return std::move(validCounts_); }
+    std::uint64_t getRequestSeq() const { return requestSeq_; }
 
 private:
     std::vector<db::models::Subitem> subs_;
     std::unordered_map<std::string, int> proxyCounts_;
     std::unordered_map<std::string, int> validCounts_;
+    std::uint64_t requestSeq_;
+};
+
+// ---------------------------------------------------------------
+// MoveProxiesToSubEvent — queued from the SubscriptionPanel drop
+// target after a proxy-list drag-and-drop gesture; MainFrame moves
+// the proxies to targetSubId and refreshes the affected views.
+// ---------------------------------------------------------------
+class MoveProxiesToSubEvent : public wxEvent {
+public:
+    MoveProxiesToSubEvent(std::vector<std::string> indexIds = std::vector<std::string>(),
+                          const std::string& targetSubId = "")
+        : wxEvent(0, wxEVT_MOVE_PROXIES_TO_SUB),
+          indexIds_(std::move(indexIds)),
+          targetSubId_(targetSubId) {}
+
+    wxEvent* Clone() const override { return new MoveProxiesToSubEvent(*this); }
+
+    std::vector<std::string> takeIndexIds() { return std::move(indexIds_); }
+    const std::vector<std::string>& getIndexIds() const { return indexIds_; }
+    std::string getTargetSubId() const { return targetSubId_; }
+
+private:
+    std::vector<std::string> indexIds_;
+    std::string targetSubId_;
 };
 
 // ---------------------------------------------------------------

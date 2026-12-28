@@ -777,6 +777,7 @@ if(wxWidgets_FOUND)
         src/ui/ProxyListPanel.h
         src/ui/ProxyListPanel.cpp
         src/ProxyDragDropPayload.cpp
+        src/ProxyMoveService.cpp
         src/ui/ProxyDetailPanel.h
         src/ui/ProxyDetailPanel.cpp
         src/ui/LogPanel.h
@@ -1380,9 +1381,10 @@ set_target_properties(test_profile_item_lite PROPERTIES
 )
 add_test(NAME ProfileItemLiteTest COMMAND test_profile_item_lite)
 
-# ===== Proxy drag-and-drop move tests (payload codec + DAO) =====
+# ===== Proxy drag-and-drop move tests (payload codec + DAO + move service) =====
 add_executable(test_proxy_drag_drop tests/test_proxy_drag_drop.cpp
     src/ProxyDragDropPayload.cpp
+    src/ProxyMoveService.cpp
     src/ProfileitemDAO.cpp
     src/i18n/I18n.cpp
     src/i18n/StringTable.cpp
