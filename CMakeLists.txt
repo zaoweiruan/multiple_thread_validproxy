@@ -1013,6 +1013,46 @@ add_dependencies(validproxy update_version_h)
         RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR})
     add_test(NAME TaskChainTextTest COMMAND test_task_chain_text)
 
+    # ===== Proxy drag-and-drop move tests (payload codec + DAO + move service + subscription model) =====
+    add_executable(test_proxy_drag_drop
+        tests/test_proxy_drag_drop.cpp
+        tests/wx_test_manifest.rc
+        src/ProxyDragDropPayload.cpp
+        src/ProxyMoveService.cpp
+        src/ProfileitemDAO.cpp
+        src/ui/SubscriptionListModel.cpp
+        src/i18n/I18n.cpp
+        src/i18n/StringTable.cpp
+        src/i18n/Language.cpp
+        src/Logger.cpp
+        src/LoggerInstance.cpp)
+    target_include_directories(test_proxy_drag_drop PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+        "${WX_INCLUDE_DIR}")
+    # 动态 wx 头文件必须优先于全局 static/include（否则 setup.h 按静态 wx ABI
+    # 编译，链接动态 wx DLL 时产生不存在的导出符号，运行时报 0xC0000139）
+    target_include_directories(test_proxy_drag_drop SYSTEM BEFORE PRIVATE
+        "${WX_INCLUDE_DIR}"
+        "${WX_SETUP_INCLUDE_DIR}")
+    target_link_libraries(test_proxy_drag_drop PRIVATE
+        gtest_main
+        gtest
+        wx::wxbase
+        wx::wxcore
+        wx::wxadv
+        wx::wxaui
+        wx::wxhtml
+        wx::wxpropgrid
+        wx::wxnet
+        ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a
+        -lws2_32)
+    set_target_properties(test_proxy_drag_drop PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+        RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR})
+    add_test(NAME ProxyDragDropTest COMMAND test_proxy_drag_drop)
+
 else()
     message(STATUS "wxWidgets not found - GUI mode (-ui) will not be available")
 endif()
@@ -1380,30 +1420,6 @@ set_target_properties(test_profile_item_lite PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
 )
 add_test(NAME ProfileItemLiteTest COMMAND test_profile_item_lite)
-
-# ===== Proxy drag-and-drop move tests (payload codec + DAO + move service) =====
-add_executable(test_proxy_drag_drop tests/test_proxy_drag_drop.cpp
-    src/ProxyDragDropPayload.cpp
-    src/ProxyMoveService.cpp
-    src/ProfileitemDAO.cpp
-    src/i18n/I18n.cpp
-    src/i18n/StringTable.cpp
-    src/i18n/Language.cpp
-    src/Logger.cpp
-    src/LoggerInstance.cpp)
-target_include_directories(test_proxy_drag_drop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(test_proxy_drag_drop PRIVATE
-    gtest_main
-    gtest
-    ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a
-    -lws2_32
-)
-set_target_properties(test_proxy_drag_drop PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
-)
-add_test(NAME ProxyDragDropTest COMMAND test_proxy_drag_drop)
 
 add_executable(test_sql_query tests/test_sql_query.cpp src/SqlQuery.cpp src/Logger.cpp src/LoggerInstance.cpp src/Utils.cpp)
 target_include_directories(test_sql_query PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

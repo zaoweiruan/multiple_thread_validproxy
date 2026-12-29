@@ -68,6 +68,16 @@ public:
     // Mirrors ProxyListModel::findRowByIndexId.
     int findRowBySubId(const std::string& subId) const;
 
+    // Parse the internal data index from a wxDataViewItem, compensating for
+    // idOffset_.  Depends on m_ordered == true (this model never calls
+    // RowInserted/RowDeleted, only Reset/Resort).  Returns -1 when the item is
+    // invalid or its index is out of range.
+    int getDataIndexForItem(const wxDataViewItem& item) const;
+
+    // Return the subscription id for a wxDataViewItem.  Returns an empty
+    // string for the synthetic "All" row (id == "") or invalid items.
+    std::string getSubIdForItem(const wxDataViewItem& item) const;
+
 private:
     // Convert a view row to the internal data index (compensates the 1-based
     // ID offset). Mirrors ProxyListModel::getDataIndex.

@@ -5,18 +5,23 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
+#include <wx/init.h>
+#include <wx/dataview.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "Profileitem.h"
 #include "ProxyDragDropPayload.h"
 #include "ProxyMoveService.h"
+#include "SubscriptionPanel.h"
 
 namespace {
 
@@ -743,6 +748,204 @@ TEST_F(ProxyMoveServiceTest, TwoConcurrentMovesHaveIsolatedChangeCounts) {
     EXPECT_EQ(countBySub("A"), 0);
     EXPECT_EQ(countBySub("B"), 100);
     EXPECT_EQ(countBySub("C"), 100);
+}
+
+// ---------------------------------------------------------------------------
+// SubscriptionListModel mapping + refresh selection rules
+// ---------------------------------------------------------------------------
+
+class SubscriptionListModelMappingTest : public ::testing::Test {
+protected:
+    void SetUp() override { wxInitialize(); }
+    void TearDown() override { wxUninitialize(); }
+
+    static db::models::Subitem makeSub(const std::string& id,
+                                       const std::string& remarks,
+                                       const std::string& enabled) {
+        db::models::Subitem sub;
+        sub.id = id;
+        sub.remarks = remarks;
+        sub.url = "";
+        sub.enabled = enabled;
+        sub.updatetime = "";
+        return sub;
+    }
+
+    static void seedDisplayRows(std::vector<db::models::Subitem>& subs,
+                                std::unordered_map<std::string, int>& proxyCounts,
+                                std::unordered_map<std::string, int>& validCounts) {
+        subs.clear();
+        proxyCounts.clear();
+        validCounts.clear();
+        subs.push_back(makeSub("", "All", "1"));
+        subs.push_back(makeSub("10", "First", "1"));
+        subs.push_back(makeSub("20", "Second", "0"));
+        proxyCounts[""] = 5;
+        proxyCounts["10"] = 3;
+        proxyCounts["20"] = 2;
+        validCounts[""] = 4;
+        validCounts["10"] = 1;
+        validCounts["20"] = 2;
+    }
+};
+
+TEST_F(SubscriptionListModelMappingTest, MapsOneBasedItemsWithAllRow) {
+    std::vector<db::models::Subitem> subs;
+    std::unordered_map<std::string, int> proxyCounts;
+    std::unordered_map<std::string, int> validCounts;
+    seedDisplayRows(subs, proxyCounts, validCounts);
+
+    SubscriptionListModel model;
+    model.setData(&subs, &proxyCounts, &validCounts);
+    model.Reset(0);
+    model.Reset(static_cast<unsigned int>(subs.size()));
+    model.detectIdOffset();
+
+    const wxDataViewItem allItem = model.GetItem(0);
+    const wxDataViewItem firstItem = model.GetItem(1);
+    const wxDataViewItem secondItem = model.GetItem(2);
+
+    EXPECT_EQ(model.getDataIndexForItem(allItem), 0);
+    EXPECT_EQ(model.getDataIndexForItem(firstItem), 1);
+    EXPECT_EQ(model.getDataIndexForItem(secondItem), 2);
+    EXPECT_EQ(model.getSubIdForItem(allItem), "");
+    EXPECT_EQ(model.getSubIdForItem(firstItem), "10");
+    EXPECT_EQ(model.getSubIdForItem(secondItem), "20");
+    EXPECT_EQ(model.findRowBySubId("10"), 1);
+    EXPECT_EQ(model.findRowBySubId("20"), 2);
+    EXPECT_EQ(model.findRowBySubId("999"), -1);
+}
+
+TEST_F(SubscriptionListModelMappingTest, InvalidAndOutOfRangeItemsReturnEmpty) {
+    std::vector<db::models::Subitem> subs;
+    std::unordered_map<std::string, int> proxyCounts;
+    std::unordered_map<std::string, int> validCounts;
+    seedDisplayRows(subs, proxyCounts, validCounts);
+
+    SubscriptionListModel model;
+    model.setData(&subs, &proxyCounts, &validCounts);
+    model.Reset(0);
+    model.Reset(static_cast<unsigned int>(subs.size()));
+    model.detectIdOffset();
+
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem()), -1);
+    EXPECT_EQ(model.getSubIdForItem(wxDataViewItem()), "");
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(0))), -1);
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(4))), -1);
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(99))), -1);
+    EXPECT_EQ(model.getSubIdForItem(wxDataViewItem(wxUIntToPtr(99))), "");
+}
+
+TEST_F(SubscriptionListModelMappingTest, ZeroOffsetBranchUsesRawIdAsDataIndex) {
+    std::vector<db::models::Subitem> subs;
+    std::unordered_map<std::string, int> proxyCounts;
+    std::unordered_map<std::string, int> validCounts;
+    seedDisplayRows(subs, proxyCounts, validCounts);
+
+    SubscriptionListModel model;
+    model.setData(&subs, &proxyCounts, &validCounts);
+    model.Reset(0);
+    model.Reset(static_cast<unsigned int>(subs.size()));
+    // Deliberately do not call detectIdOffset(): idOffset_ stays 0.
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(0))), -1);
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(1))), 1);
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(2))), 2);
+    EXPECT_EQ(model.getDataIndexForItem(wxDataViewItem(wxUIntToPtr(3))), -1);
+    EXPECT_EQ(model.getSubIdForItem(wxDataViewItem(wxUIntToPtr(1))), "10");
+    EXPECT_EQ(model.getSubIdForItem(wxDataViewItem(wxUIntToPtr(2))), "20");
+    EXPECT_EQ(model.getSubIdForItem(wxDataViewItem(wxUIntToPtr(3))), "");
+}
+
+TEST_F(SubscriptionListModelMappingTest, CompareSortResetAndTogglePreserveMapping) {
+    std::vector<db::models::Subitem> subs;
+    std::unordered_map<std::string, int> proxyCounts;
+    std::unordered_map<std::string, int> validCounts;
+    seedDisplayRows(subs, proxyCounts, validCounts);
+
+    SubscriptionListModel model;
+    model.setData(&subs, &proxyCounts, &validCounts);
+    model.Reset(0);
+    model.Reset(static_cast<unsigned int>(subs.size()));
+    model.detectIdOffset();
+
+    const wxDataViewItem firstItem = model.GetItem(1);
+    const wxDataViewItem secondItem = model.GetItem(2);
+
+    // Compare resolves data indices with the offset compensation.
+    EXPECT_LT(model.Compare(firstItem, secondItem, SUB_COL_ID, true), 0);
+    EXPECT_GT(model.Compare(firstItem, secondItem, SUB_COL_ID, false), 0);
+    EXPECT_LT(model.Compare(firstItem, secondItem, SUB_COL_NAME, true), 0);
+    EXPECT_GT(model.Compare(firstItem, secondItem, SUB_COL_PROXIES, true), 0);
+    EXPECT_LT(model.Compare(firstItem, secondItem, SUB_COL_VALID, true), 0);
+
+    model.Resort();
+    EXPECT_EQ(model.getDataIndexForItem(firstItem), 1);
+    EXPECT_EQ(model.getDataIndexForItem(secondItem), 2);
+    EXPECT_EQ(model.GetRow(firstItem), 1u);
+    EXPECT_EQ(model.GetRow(secondItem), 2u);
+
+    // Enabled toggle updates the backing row via the same data index.
+    wxVariant toggle(true);
+    EXPECT_TRUE(model.SetValueByRow(toggle, 1, SUB_COL_ENABLED));
+    EXPECT_EQ(subs[1].enabled, "1");
+    EXPECT_EQ(subs[2].enabled, "0");
+    wxVariant out;
+    model.GetValueByRow(out, 1, SUB_COL_ENABLED);
+    EXPECT_TRUE(out.GetBool());
+
+    // Refresh (Reset + detectIdOffset) keeps the mapping stable.
+    model.Reset(0);
+    model.Reset(static_cast<unsigned int>(subs.size()));
+    model.detectIdOffset();
+    EXPECT_EQ(model.getDataIndexForItem(model.GetItem(0)), 0);
+    EXPECT_EQ(model.getDataIndexForItem(model.GetItem(1)), 1);
+    EXPECT_EQ(model.getDataIndexForItem(model.GetItem(2)), 2);
+    EXPECT_EQ(model.getSubIdForItem(model.GetItem(0)), "");
+    EXPECT_EQ(model.getSubIdForItem(model.GetItem(1)), "10");
+    EXPECT_EQ(model.getSubIdForItem(model.GetItem(2)), "20");
+}
+
+class SubscriptionRefreshSelectionTest : public ::testing::Test {
+};
+
+TEST_F(SubscriptionRefreshSelectionTest, NoPreviousSelectionRestoresNothing) {
+    const std::vector<std::string> available = {"10", "20"};
+    const SubscriptionRefreshSelection sel =
+        resolveSelectionAfterRefresh(false, false, "", available);
+    EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::None);
+    EXPECT_TRUE(sel.subId.empty());
+}
+
+TEST_F(SubscriptionRefreshSelectionTest, PreviousAllRowIsRestored) {
+    const std::vector<std::string> available = {"10", "20"};
+    const SubscriptionRefreshSelection sel =
+        resolveSelectionAfterRefresh(true, true, "", available);
+    EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::All);
+    EXPECT_TRUE(sel.subId.empty());
+}
+
+TEST_F(SubscriptionRefreshSelectionTest, PreviousSubscriptionRestoredWhenStillPresent) {
+    const std::vector<std::string> available = {"10", "20"};
+    const SubscriptionRefreshSelection sel =
+        resolveSelectionAfterRefresh(true, false, "20", available);
+    EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::SubId);
+    EXPECT_EQ(sel.subId, "20");
+}
+
+TEST_F(SubscriptionRefreshSelectionTest, MissingSubscriptionSelectionIsCleared) {
+    const std::vector<std::string> available = {"10", "20"};
+    const SubscriptionRefreshSelection sel =
+        resolveSelectionAfterRefresh(true, false, "30", available);
+    EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::None);
+    EXPECT_TRUE(sel.subId.empty());
+}
+
+TEST_F(SubscriptionRefreshSelectionTest, AllFlagTakesPrecedenceOverSubId) {
+    const std::vector<std::string> available = {"10", "20"};
+    const SubscriptionRefreshSelection sel =
+        resolveSelectionAfterRefresh(true, true, "20", available);
+    EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::All);
+    EXPECT_TRUE(sel.subId.empty());
 }
 
 } // namespace

@@ -7,6 +7,10 @@
 #include <wx/sizer.h>
 #include <wx/dataview.h>
 #include <wx/dcclient.h>
+#include <wx/dnd.h>
+#include <wx/dataobj.h>
+#include <wx/timer.h>
+#include <wx/settings.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/textdlg.h>
@@ -19,7 +23,9 @@
 #include <cctype>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 #include "Utils.h"
+#include "ProxyDragDropPayload.h"
 
 // Double-click timeout for MSW workaround.
 // wxDataViewMainWindow registers its window class without CS_DBLCLKS on MSW,
@@ -71,6 +77,353 @@ wxBEGIN_EVENT_TABLE(SubscriptionPanel, wxPanel)
     EVT_MENU(ID_SUB_REFRESH, SubscriptionPanel::onRefreshSubscription)
 wxEND_EVENT_TABLE()
 
+static const std::string ALL_SUBSCRIPTION_ID = "";
+
+// -------------------------------------------------------------------
+// SubscriptionDropTarget — OLE drop target attached to the data view's
+// main window.  Accepts only the proxy index-id payload, resolves the
+// hit row over the full row height, paints a row highlight and hint
+// text, and auto-scrolls while the cursor stays near an edge.
+// -------------------------------------------------------------------
+class SubscriptionPanel::SubscriptionDropTarget : public wxDropTarget {
+    // wxDropTarget is not a wxEvtHandler, so the timer reports back through
+    // this small subclass (wxTimer invokes Notify() on itself).
+    class ScrollTimer : public wxTimer {
+    public:
+        explicit ScrollTimer(SubscriptionDropTarget* target) : target_(target) {}
+        void Notify() override;
+
+    private:
+        SubscriptionDropTarget* target_;
+    };
+
+public:
+    explicit SubscriptionDropTarget(SubscriptionPanel* panel)
+        : wxDropTarget(new wxCustomDataObject(
+              wxDataFormat(wxString::FromUTF8(ui::drag_drop::kProxyDragFormatId)))),
+          panel_(panel),
+          scrollTimer_(this),
+          lastMousePos_(wxDefaultPosition),
+          scrollDir_(0),
+          hasHighlight_(false),
+          hasHint_(false) {
+        scrollTimer_.Stop();
+    }
+
+    ~SubscriptionDropTarget() override {
+        scrollTimer_.Stop();
+    }
+
+    wxDragResult OnDragOver(wxCoord x, wxCoord y, wxDragResult def) override {
+        (void)def;
+        if (!IsControllerReady()) {
+            ResetFeedback();
+            return wxDragNone;
+        }
+        return UpdateFromMouse(x, y);
+    }
+
+    void OnLeave() override {
+        ResetFeedback();
+    }
+
+    bool OnDrop(wxCoord x, wxCoord y) override {
+        ResetFeedback();
+        if (!IsControllerReady()) {
+            return false;
+        }
+        const DropHit hit = ResolveDropHit(x, y);
+        return hit.valid && !hit.targetSubId.empty();
+    }
+
+    wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult def) override {
+        (void)def;
+        if (!IsControllerReady()) {
+            return wxDragNone;
+        }
+        const DropHit hit = ResolveDropHit(x, y);
+        if (!hit.valid || hit.targetSubId.empty()) {
+            return wxDragNone;
+        }
+        if (!GetData()) {
+            return wxDragNone;
+        }
+        wxCustomDataObject* obj = static_cast<wxCustomDataObject*>(GetDataObject());
+        if (obj == nullptr) {
+            return wxDragNone;
+        }
+        std::vector<std::string> indexIds =
+            ui::drag_drop::decodeIndexIds(obj->GetData(), obj->GetDataSize());
+        if (indexIds.empty()) {
+            return wxDragNone;
+        }
+        wxWindow* topLevel = wxGetTopLevelParent(panel_);
+        if (topLevel == nullptr) {
+            return wxDragNone;
+        }
+        wxQueueEvent(topLevel,
+                     new MoveProxiesToSubEvent(std::move(indexIds), hit.targetSubId));
+        return wxDragMove;
+    }
+
+private:
+    struct DropHit {
+        bool valid = false;
+        std::string targetSubId;
+    };
+
+    bool IsControllerReady() const {
+        return panel_ != nullptr && panel_->controller_ != nullptr &&
+               !panel_->controller_->isBusy();
+    }
+
+    wxWindow* MainWindow() const {
+        return (panel_ != nullptr && panel_->listCtrl_ != nullptr)
+                   ? panel_->listCtrl_->GetMainWindow()
+                   : nullptr;
+    }
+
+    wxDataViewItem HitTestAt(wxCoord x, wxCoord y) const {
+        wxDataViewItem item;
+        if (panel_ == nullptr || panel_->listCtrl_ == nullptr) {
+            return item;
+        }
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr) {
+            return item;
+        }
+        const wxPoint screenPt = mainWin->ClientToScreen(wxPoint(x, y));
+        const wxPoint ctrlPt = panel_->listCtrl_->ScreenToClient(screenPt);
+        wxDataViewColumn* col = nullptr;
+        panel_->listCtrl_->HitTest(ctrlPt, item, col);
+        return item;
+    }
+
+    DropHit ResolveDropHit(wxCoord x, wxCoord y) const {
+        DropHit hit;
+        wxDataViewItem item = HitTestAt(x, y);
+        if (!item.IsOk() || panel_ == nullptr || panel_->model_ == nullptr) {
+            return hit;
+        }
+        hit.targetSubId = panel_->model_->getSubIdForItem(item);
+        hit.valid = !hit.targetSubId.empty();
+        return hit;
+    }
+
+    // Row rectangle in mainWin client coordinates.
+    wxRect RowRectInMainWindow(const wxDataViewItem& item) const {
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr || panel_ == nullptr || panel_->listCtrl_ == nullptr ||
+            !item.IsOk()) {
+            return wxRect();
+        }
+        wxRect rect = panel_->listCtrl_->GetItemRect(item);
+        if (rect.width <= 0 || rect.height <= 0) {
+            return wxRect();
+        }
+        const wxPoint mainPt =
+            mainWin->ScreenToClient(panel_->listCtrl_->ClientToScreen(rect.GetPosition()));
+        rect.SetPosition(mainPt);
+        return rect;
+    }
+
+    void ClearHighlightOnly() {
+        if (!hasHighlight_) {
+            return;
+        }
+        hasHighlight_ = false;
+        wxWindow* mainWin = MainWindow();
+        if (mainWin != nullptr) {
+            mainWin->RefreshRect(lastHighlightRect_, false);
+        }
+        lastHighlightRect_ = wxRect();
+    }
+
+    void ClearHintOnly() {
+        if (!hasHint_) {
+            return;
+        }
+        hasHint_ = false;
+        wxWindow* mainWin = MainWindow();
+        if (mainWin != nullptr) {
+            mainWin->RefreshRect(lastHintRect_, false);
+        }
+        lastHintRect_ = wxRect();
+    }
+
+    void ResetFeedback() {
+        scrollTimer_.Stop();
+        scrollDir_ = 0;
+        ClearHighlightOnly();
+        ClearHintOnly();
+    }
+
+    void DrawHighlight(const wxRect& rect) {
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr || rect.width <= 0 || rect.height <= 0) {
+            return;
+        }
+        wxClientDC dc(mainWin);
+        dc.SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT),
+                        mainWin->FromDIP(2)));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawRectangle(rect);
+        hasHighlight_ = true;
+        lastHighlightRect_ = rect;
+    }
+
+    void ShowHint(wxCoord x, wxCoord y, const wxString& text) {
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr) {
+            return;
+        }
+        wxClientDC dc(mainWin);
+        dc.SetFont(mainWin->GetFont());
+        const wxSize textSize = dc.GetTextExtent(text);
+        const wxSize clientSize = mainWin->GetClientSize();
+
+        int left = x + 12;
+        int top = y + 18;
+        if (left + textSize.x + 12 > clientSize.x) {
+            left = clientSize.x - textSize.x - 12;
+        }
+        if (left < 0) {
+            left = 0;
+        }
+        if (top + textSize.y + 8 > clientSize.y) {
+            top = y - textSize.y - 12;
+        }
+        if (top < 0) {
+            top = 0;
+        }
+        const wxRect box(left, top, textSize.x + 12, textSize.y + 8);
+
+        if (hasHint_ && lastHintRect_ != box) {
+            mainWin->RefreshRect(lastHintRect_, false);
+        }
+        dc.SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT), 1));
+        dc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_INFOBK)));
+        dc.SetTextForeground(wxSystemSettings::GetColour(wxSYS_COLOUR_INFOTEXT));
+        dc.DrawRectangle(box);
+        dc.DrawText(text, left + 6, top + 4);
+        hasHint_ = true;
+        lastHintRect_ = box;
+    }
+
+    void StopAutoScroll() {
+        scrollTimer_.Stop();
+        scrollDir_ = 0;
+    }
+
+    void UpdateAutoScroll(wxCoord y) {
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr) {
+            StopAutoScroll();
+            return;
+        }
+        const int edge = mainWin->FromDIP(24);
+        const int height = mainWin->GetClientSize().GetHeight();
+        int dir = 0;
+        if (y < edge) {
+            dir = -1;
+        } else if (y > height - edge) {
+            dir = 1;
+        }
+        scrollDir_ = dir;
+        if (dir != 0) {
+            if (!scrollTimer_.IsRunning()) {
+                scrollTimer_.Start(60, false);
+            }
+        } else {
+            StopAutoScroll();
+        }
+    }
+
+    void TickAutoScroll() {
+        if (!IsControllerReady()) {
+            ResetFeedback();
+            return;
+        }
+        wxWindow* mainWin = MainWindow();
+        if (mainWin == nullptr || scrollDir_ == 0) {
+            StopAutoScroll();
+            return;
+        }
+        // One vertical scroll unit equals one row (the data view sets its
+        // scroll rate to the row height), so +/-1 scrolls by one row while
+        // respecting the current sort order. Scroll() clamps to the range and
+        // is a no-op when the list cannot scroll further.
+        int viewX = 0;
+        int viewY = 0;
+        panel_->listCtrl_->GetViewStart(&viewX, &viewY);
+        panel_->listCtrl_->Scroll(-1, viewY + scrollDir_);
+        UpdateFromMouse(lastMousePos_.x, lastMousePos_.y);
+    }
+
+    wxDragResult UpdateFromMouse(wxCoord x, wxCoord y) {
+        lastMousePos_ = wxPoint(x, y);
+        if (!IsControllerReady()) {
+            ResetFeedback();
+            return wxDragNone;
+        }
+        UpdateAutoScroll(y);
+
+        wxDataViewItem item = HitTestAt(x, y);
+        const std::string targetSubId =
+            (item.IsOk() && panel_->model_ != nullptr)
+                ? panel_->model_->getSubIdForItem(item)
+                : std::string();
+        const bool rowValid = item.IsOk() && !targetSubId.empty();
+
+        if (rowValid) {
+            const wxRect rowRect = RowRectInMainWindow(item);
+            if (rowRect.width > 0 && rowRect.height > 0) {
+                if (!hasHighlight_ || lastHighlightRect_ != rowRect) {
+                    ClearHighlightOnly();
+                    DrawHighlight(rowRect);
+                }
+            } else {
+                ClearHighlightOnly();
+            }
+        } else {
+            ClearHighlightOnly();
+        }
+
+        if (!rowValid) {
+            ShowHint(x, y, i18n::wx(i18n::StrId::ProxyList_Hint_InvalidTarget));
+            return wxDragNone;
+        }
+
+        int proxyCount = 0;
+        std::unordered_map<std::string, int>::const_iterator countIt =
+            panel_->allProxyCounts_.find(targetSubId);
+        if (countIt != panel_->allProxyCounts_.end()) {
+            proxyCount = countIt->second;
+        }
+        if (proxyCount == 0) {
+            ShowHint(x, y, i18n::wx(i18n::StrId::ProxyList_Hint_EmptySubscription));
+        } else {
+            ClearHintOnly();
+        }
+        return wxDragMove;
+    }
+
+    SubscriptionPanel* panel_;
+    ScrollTimer scrollTimer_;
+    wxPoint lastMousePos_;
+    int scrollDir_;
+    bool hasHighlight_;
+    bool hasHint_;
+    wxRect lastHighlightRect_;
+    wxRect lastHintRect_;
+};
+
+void SubscriptionPanel::SubscriptionDropTarget::ScrollTimer::Notify() {
+    if (target_ != nullptr) {
+        target_->TickAutoScroll();
+    }
+}
+
 // -------------------------------------------------------------------
 SubscriptionPanel::SubscriptionPanel(wxWindow* parent, AppController* controller)
     : wxPanel(parent, wxID_ANY),
@@ -119,20 +472,20 @@ SubscriptionPanel::SubscriptionPanel(wxWindow* parent, AppController* controller
 
     // Connect toggle event - persist enabled state to database
     listCtrl_->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED, [this](wxDataViewEvent& event) {
-        int row = wxPtrToUInt(event.GetItem().GetID()) - 1;
-        if (row == 0) {
+        const int dataIdx = model_->getDataIndexForItem(event.GetItem());
+        if (dataIdx == 0) {
             wxVariant restore(true);
             model_->SetValueByRow(restore, 0, SUB_COL_ENABLED);
             listCtrl_->Refresh();
             event.Skip();
             return;
         }
-        if (row > 0 && row < static_cast<int>(subs_.size())) {
+        if (dataIdx > 0 && dataIdx < static_cast<int>(subs_.size())) {
             if (controller_) {
                 wxVariant val;
                 event.GetModel()->GetValue(val, event.GetItem(), 1);
                 bool enabled = val.GetBool();
-                controller_->updateSubscriptionEnabled(subs_[row].id, enabled);
+                controller_->updateSubscriptionEnabled(subs_[dataIdx].id, enabled);
             }
         }
     });
@@ -145,61 +498,26 @@ SubscriptionPanel::SubscriptionPanel(wxWindow* parent, AppController* controller
         wxCommandEvent dummy;
         onEditSubscription(dummy);
     });
+
+    // Mount the custom drag-and-drop target on the data view's main window
+    // (full-row-height hit testing; see SubscriptionDropTarget above).
+    if (listCtrl_->GetMainWindow() != nullptr) {
+        listCtrl_->GetMainWindow()->SetDropTarget(new SubscriptionDropTarget(this));
+    }
 }
 
-static const std::string ALL_SUBSCRIPTION_ID = "";
-
-void SubscriptionPanel::updateSubscriptionList(const std::vector<db::models::Subitem>& subs,
-                                                  const std::unordered_map<std::string, int>& proxyCounts,
-                                                  const std::unordered_map<std::string, int>* validProxyCounts) {
-    subs_ = subs;
-    proxyCounts_ = proxyCounts;
-    if (validProxyCounts) {
-        validProxyCounts_ = *validProxyCounts;
+SubscriptionPanel::~SubscriptionPanel() {
+    if (listCtrl_ != nullptr) {
+        wxWindow* mainWin = listCtrl_->GetMainWindow();
+        if (mainWin != nullptr) {
+            // Revokes and deletes the target (stopping its auto-scroll timer)
+            // before child windows are destroyed.
+            mainWin->SetDropTarget(nullptr);
+        }
     }
-    // Save unfiltered originals for search reset
-    allSubs_ = subs;
-    allProxyCounts_ = proxyCounts;
-    allValidProxyCounts_ = validProxyCounts_;
-
-    std::vector<db::models::Subitem> displaySubs;
-    std::unordered_map<std::string, int> displayProxyCounts;
-    std::unordered_map<std::string, int> displayValidCounts;
-
-    db::models::Subitem allItem;
-    allItem.id = ALL_SUBSCRIPTION_ID;
-    allItem.remarks = i18n::u8(i18n::StrId::Subscription_Filter_All);
-    allItem.enabled = "1";
-    allItem.url = "";
-    allItem.updatetime = "";
-    displaySubs.push_back(allItem);
-
-    int totalProxies = 0;
-    int totalValid = 0;
-    for (const std::pair<const std::string, int>& kv : proxyCounts_) {
-        totalProxies += kv.second;
-    }
-    for (const std::pair<const std::string, int>& kv : validProxyCounts_) {
-        totalValid += kv.second;
-    }
-    displayProxyCounts[ALL_SUBSCRIPTION_ID] = totalProxies;
-    displayValidCounts[ALL_SUBSCRIPTION_ID] = totalValid;
-    for (const db::models::Subitem& sub : subs_) {
-        displaySubs.push_back(sub);
-        displayProxyCounts[sub.id] = proxyCounts_.count(sub.id) ? proxyCounts_[sub.id] : 0;
-        displayValidCounts[sub.id] = validProxyCounts_.count(sub.id) ? validProxyCounts_[sub.id] : 0;
-    }
-
-    subs_ = displaySubs;
-    proxyCounts_ = displayProxyCounts;
-    validProxyCounts_ = displayValidCounts;
-    model_->setData(&subs_, &proxyCounts_, &validProxyCounts_);
-    model_->Reset(0);
-    model_->Reset(static_cast<unsigned int>(subs_.size()));
-    model_->detectIdOffset();
 }
 
-void SubscriptionPanel::filterBySearch(const wxString& query) {
+void SubscriptionPanel::rebuildDisplayList(const wxString& query) {
     // Determine the filtered set of subscriptions
     std::vector<db::models::Subitem> filtered;
     std::unordered_map<std::string, int> culledProxyCounts;
@@ -211,21 +529,28 @@ void SubscriptionPanel::filterBySearch(const wxString& query) {
         culledProxyCounts = allProxyCounts_;
         culledValidCounts = allValidProxyCounts_;
     } else {
-        std::string q = query.Lower().ToStdString();
+        const std::string q = query.Lower().ToStdString();
         for (const db::models::Subitem& sub : allSubs_) {
             // Search in remarks, id, or url (case-insensitive)
             std::string remarks = sub.remarks;
             std::string id = sub.id;
             std::string url = sub.url;
-            for (auto& s : { &remarks, &id, &url }) {
-                std::transform(s->begin(), s->end(), s->begin(), ::tolower);
+            for (std::string* s : { &remarks, &id, &url }) {
+                std::transform(s->begin(), s->end(), s->begin(),
+                               [](unsigned char c) {
+                                   return static_cast<char>(std::tolower(c));
+                               });
             }
             if (remarks.find(q) != std::string::npos ||
                 id.find(q) != std::string::npos ||
                 url.find(q) != std::string::npos) {
                 filtered.push_back(sub);
-                culledProxyCounts[sub.id] = allProxyCounts_.count(sub.id) ? allProxyCounts_.at(sub.id) : 0;
-                culledValidCounts[sub.id] = allValidProxyCounts_.count(sub.id) ? allValidProxyCounts_.at(sub.id) : 0;
+                std::unordered_map<std::string, int>::const_iterator pit =
+                    allProxyCounts_.find(sub.id);
+                culledProxyCounts[sub.id] = (pit != allProxyCounts_.end()) ? pit->second : 0;
+                std::unordered_map<std::string, int>::const_iterator vit =
+                    allValidProxyCounts_.find(sub.id);
+                culledValidCounts[sub.id] = (vit != allValidProxyCounts_.end()) ? vit->second : 0;
             }
         }
     }
@@ -255,8 +580,12 @@ void SubscriptionPanel::filterBySearch(const wxString& query) {
     displayValidCounts[ALL_SUBSCRIPTION_ID] = totalValid;
     for (const db::models::Subitem& sub : filtered) {
         displaySubs.push_back(sub);
-        displayProxyCounts[sub.id] = culledProxyCounts.count(sub.id) ? culledProxyCounts.at(sub.id) : 0;
-        displayValidCounts[sub.id] = culledValidCounts.count(sub.id) ? culledValidCounts.at(sub.id) : 0;
+        std::unordered_map<std::string, int>::const_iterator pit =
+            culledProxyCounts.find(sub.id);
+        displayProxyCounts[sub.id] = (pit != culledProxyCounts.end()) ? pit->second : 0;
+        std::unordered_map<std::string, int>::const_iterator vit =
+            culledValidCounts.find(sub.id);
+        displayValidCounts[sub.id] = (vit != culledValidCounts.end()) ? vit->second : 0;
     }
 
     subs_ = displaySubs;
@@ -266,6 +595,104 @@ void SubscriptionPanel::filterBySearch(const wxString& query) {
     model_->Reset(0);
     model_->Reset(static_cast<unsigned int>(subs_.size()));
     model_->detectIdOffset();
+}
+
+void SubscriptionPanel::applySelectionTarget(const SubscriptionRefreshSelection& target) {
+    if (listCtrl_ == nullptr || model_ == nullptr) {
+        return;
+    }
+    switch (target.kind) {
+        case SubscriptionRefreshSelectionKind::All: {
+            wxDataViewItem item;
+            if (model_->GetCount() > 0) {
+                item = model_->GetItem(0);
+            }
+            if (!item.IsOk()) {
+                const int viewRow = model_->findRowBySubId(ALL_SUBSCRIPTION_ID);
+                if (viewRow >= 0) {
+                    item = model_->GetItem(static_cast<unsigned int>(viewRow));
+                }
+            }
+            if (item.IsOk()) {
+                listCtrl_->EnsureVisible(item);
+                listCtrl_->Select(item);
+                listCtrl_->EnsureVisible(item);
+            } else {
+                listCtrl_->UnselectAll();
+            }
+            break;
+        }
+        case SubscriptionRefreshSelectionKind::SubId: {
+            const int viewRow = model_->findRowBySubId(target.subId);
+            if (viewRow >= 0) {
+                selectSubBySubId(target.subId);
+            } else {
+                listCtrl_->UnselectAll();
+            }
+            break;
+        }
+        case SubscriptionRefreshSelectionKind::None:
+        default:
+            listCtrl_->UnselectAll();
+            break;
+    }
+}
+
+void SubscriptionPanel::updateSubscriptionList(const std::vector<db::models::Subitem>& subs,
+                                                  const std::unordered_map<std::string, int>& proxyCounts,
+                                                  const std::unordered_map<std::string, int>* validProxyCounts) {
+    // Capture deterministic restore state before the model Reset clears the view.
+    const wxDataViewItem prevSel = listCtrl_->GetSelection();
+    const bool prevHadSelection = prevSel.IsOk();
+    const bool prevWasAll =
+        prevSel.IsOk() &&
+        (model_->getDataIndexForItem(prevSel) == 0 ||
+         model_->getSubIdForItem(prevSel).empty());
+    const std::string prevSelectedSubId = getSelectedSubId();
+    const SortState prevSortState = sortState_;
+
+    // Save unfiltered originals for search reset
+    allSubs_ = subs;
+    allProxyCounts_ = proxyCounts;
+    if (validProxyCounts != nullptr) {
+        allValidProxyCounts_ = *validProxyCounts;
+    }
+
+    rebuildDisplayList(lastSearchQuery_);
+
+    // Restore sort state and header indicator.
+    if (prevSortState.direction != SortDirection::None) {
+        sortState_ = prevSortState;
+        wxDataViewColumn* dvCol = resolveColumnByModel(sortState_.column);
+        if (dvCol != nullptr) {
+            dvCol->SetSortOrder(sortState_.direction == SortDirection::Asc);
+        }
+        listCtrl_->GetModel()->Resort();
+    } else {
+        sortState_.column = -1;
+        sortState_.direction = SortDirection::None;
+        wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
+        if (currentSort != nullptr) {
+            currentSort->UnsetAsSortKey();
+        }
+    }
+
+    // Restore selection deterministically.
+    std::vector<std::string> availableSubIds;
+    availableSubIds.reserve(subs_.size());
+    for (const db::models::Subitem& sub : subs_) {
+        if (!sub.id.empty()) {
+            availableSubIds.push_back(sub.id);
+        }
+    }
+    const SubscriptionRefreshSelection selection = resolveSelectionAfterRefresh(
+        prevHadSelection, prevWasAll, prevSelectedSubId, availableSubIds);
+    applySelectionTarget(selection);
+}
+
+void SubscriptionPanel::filterBySearch(const wxString& query) {
+    lastSearchQuery_ = query;
+    rebuildDisplayList(lastSearchQuery_);
 }
 
 void SubscriptionPanel::loadSubscriptions() {
@@ -311,13 +738,10 @@ void SubscriptionPanel::loadSubscriptions(const std::vector<db::models::Subitem>
  }
 
 std::string SubscriptionPanel::getSelectedSubId() const {
+    if (model_ == nullptr || listCtrl_ == nullptr) return "";
     wxDataViewItem sel = listCtrl_->GetSelection();
     if (!sel.IsOk()) return "";
-    int row = wxPtrToUInt(sel.GetID()) - 1;
-    if (row >= 0 && row < (int)subs_.size()) {
-        return subs_[row].id;
-    }
-    return "";
+    return model_->getSubIdForItem(sel);
 }
 
 // -------------------------------------------------------------------
@@ -345,9 +769,9 @@ void SubscriptionPanel::onSelectionChanged(wxDataViewEvent& event) {
         lastSelItem_ = wxDataViewItem();
         return;
     }
-    int row = wxPtrToUInt(sel.GetID()) - 1;
-    if (row < 0 || row >= (int)subs_.size()) return;
-    std::string subId = subs_[row].id;
+    const int dataIdx = model_->getDataIndexForItem(sel);
+    if (dataIdx < 0 || dataIdx >= static_cast<int>(subs_.size())) return;
+    const std::string subId = model_->getSubIdForItem(sel);
 
     // Double-click detection: same item selected twice within timeout.
     // Workaround for MSW wxDataViewMainWindow lacking CS_DBLCLKS class style.

@@ -173,6 +173,41 @@ int SubscriptionListModel::findRowBySubId(const std::string& subId) const {
 }
 
 // -------------------------------------------------------------------
+// Parse the data index from a wxDataViewItem.  Depends on m_ordered == true
+// (wxDataViewIndexListModel keeps item IDs 1-based in that state).
+int SubscriptionListModel::getDataIndexForItem(const wxDataViewItem& item) const {
+    if (!subscriptions_ || !item.IsOk()) {
+        return -1;
+    }
+    const wxUIntPtr rawPtr = wxPtrToUInt(item.GetID());
+    if (idOffset_ == 1) {
+        if (rawPtr < 1) {
+            return -1;
+        }
+        const std::size_t idx = static_cast<std::size_t>(rawPtr - 1);
+        if (idx >= subscriptions_->size()) {
+            return -1;
+        }
+        return static_cast<int>(idx);
+    }
+    const std::size_t idx = static_cast<std::size_t>(rawPtr);
+    if (idx >= subscriptions_->size()) {
+        return -1;
+    }
+    return static_cast<int>(idx);
+}
+
+// -------------------------------------------------------------------
+std::string SubscriptionListModel::getSubIdForItem(const wxDataViewItem& item) const {
+    const int idx = getDataIndexForItem(item);
+    if (idx < 0 || !subscriptions_ ||
+        static_cast<std::size_t>(idx) >= subscriptions_->size()) {
+        return "";
+    }
+    return (*subscriptions_)[static_cast<std::size_t>(idx)].id;
+}
+
+// -------------------------------------------------------------------
 int SubscriptionListModel::Compare(const wxDataViewItem& item1,
                                   const wxDataViewItem& item2,
                                   unsigned int col, bool ascending) const {

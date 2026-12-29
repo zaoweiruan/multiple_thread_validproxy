@@ -15,11 +15,53 @@
 class AppController;
 
 // ---------------------------------------------------------------
+// Deterministic selection restore decision after a subscription list
+// rebuild (Reset clears the wxDataViewCtrl selection).  Pure function so
+// the refresh selection rules can be unit-tested without a UI runtime.
+// ---------------------------------------------------------------
+enum class SubscriptionRefreshSelectionKind {
+    None,
+    All,
+    SubId
+};
+
+struct SubscriptionRefreshSelection {
+    SubscriptionRefreshSelectionKind kind = SubscriptionRefreshSelectionKind::None;
+    std::string subId;
+};
+
+inline SubscriptionRefreshSelection resolveSelectionAfterRefresh(
+    bool prevHadSelection,
+    bool prevWasAll,
+    const std::string& prevSelectedSubId,
+    const std::vector<std::string>& availableSubIds) {
+    SubscriptionRefreshSelection result;
+    if (!prevHadSelection) {
+        return result;
+    }
+    if (prevWasAll) {
+        result.kind = SubscriptionRefreshSelectionKind::All;
+        return result;
+    }
+    if (!prevSelectedSubId.empty()) {
+        for (const std::string& id : availableSubIds) {
+            if (id == prevSelectedSubId) {
+                result.kind = SubscriptionRefreshSelectionKind::SubId;
+                result.subId = prevSelectedSubId;
+                return result;
+            }
+        }
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------
 // SubscriptionPanel — left panel showing subscription list
 // ---------------------------------------------------------------
 class SubscriptionPanel : public wxPanel {
 public:
     SubscriptionPanel(wxWindow* parent, AppController* controller);
+    ~SubscriptionPanel() override;
 
     void loadSubscriptions();
     void loadSubscriptions(const std::vector<db::models::Subitem>& subs,
@@ -55,6 +97,14 @@ private:
     void updateSubscriptionList(const std::vector<db::models::Subitem>& subs,
                                 const std::unordered_map<std::string, int>& proxyCounts,
                                 const std::unordered_map<std::string, int>* validProxyCounts = nullptr);
+    // Rebuild subs_/proxyCounts_/validProxyCounts_ (with synthetic "All" row)
+    // from the unfiltered originals using the given subscription search query.
+    void rebuildDisplayList(const wxString& query);
+    void applySelectionTarget(const SubscriptionRefreshSelection& target);
+
+    // Drop target mounted on listCtrl_->GetMainWindow(); nested so it can
+    // reach the panel's private model/controller state.
+    class SubscriptionDropTarget;
 
     AppController* controller_;
     wxDataViewCtrl* listCtrl_;
@@ -68,6 +118,8 @@ private:
     std::unordered_map<std::string, int> allProxyCounts_;
     std::unordered_map<std::string, int> allValidProxyCounts_;
     SortState sortState_;
+    // Latest subscription search query; only filterBySearch() updates it.
+    wxString lastSearchQuery_;
 
     // Double-click detection (MSW wxDataViewMainWindow lacks CS_DBLCLKS)
     wxDataViewItem lastSelItem_;
