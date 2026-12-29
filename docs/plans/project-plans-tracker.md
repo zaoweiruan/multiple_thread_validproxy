@@ -3,7 +3,7 @@ title: "docs: Project Plans Tracker — global plan index and progress tracker"
 type: docs
 status: maintained
 date: 2026-05-11
-updated: 2026-12-04
+updated: 2026-12-28
 ---
 
 # Project Plans Tracker
@@ -17,6 +17,8 @@ updated: 2026-12-04
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-28 | plan | docs/plans/2026-12-28-Plan-ProxyListDragDrop-v1.0.md | **代理列表多选拖拽移动至其它订阅实施计划 v1.0** — Step 0 复制预设；Task 1 纯 C++ `ProxyDragDropPayload` + `ProxyDragDropTest`（文件型 SQLite 持久化/上限）；Task 2 10 条 i18n 文案键 + `ProxyMoveService` 独立写连接 + 共享写门禁 + 并发隔离测试；Task 3 `SubscriptionDropTarget`/模型映射/`rebuildDisplayList`/高亮/自动滚动/`prevWasAll` 确定性选区；Task 4 `ProxyListPanel` 搜索交集、`onBeginDrag` 数量提示、`applyProxiesMoved` 确定性选区/详情；Task 5 `MainFrame` 分状态动作表/`BusyCursor`/请求序号；Task 6 UI 验收与 AC-1..AC-11；对应 Spec v1.1（27 项评审发现已落文） |
+| 2026-12-28 | spec | docs/specs/2026-12-28-Spec-ProxyListDragDrop-v1.1.md | **代理列表多选拖拽移动至其它订阅 Spec v1.1** — 用户诉求：代理列表多选拖至订阅列表目标行移动 `ProfileItem.Subid`；方案=自定义 `SubscriptionDropTarget`（100% 行高、整行高亮、自动滚动、拒绝提示、繁忙前置判定）+ 自定义 MIME `application/x-validproxy-index-ids` + `ProxyMoveService` 独立 SQLite 写连接 + 共享写门禁 `dbWriteMutex_` + 分块 500 事务；刷新保留选中/搜索/排序并统一经模型接口（`idOffset_`）；`SubListLoadedEvent` 请求序号；10 条新增文案键；独立评审 27 项发现全部 Apply 落文（v1.0 评审） |
 | 2026-12-10 | impl | docs/specs/2026-12-09-Spec-DbFirstLoadSpeedup-v1.2.md | **大库首次加载提速（`db_read_speed` 分支）** — 已落：7 列 `getAllLite`、并行订阅/代理启动、删除死 `exPos_/rowPos_`、单 map + `setMaps` 真 move、删 `computeBatch`、`filterBySearch` 去重建、计数后台化（含 :288 回退删除）、`getByIndexIds` + `syncHistoryFor` 修复、reader 去 WAL；Release warm=counts 270 ms / lite 607 ms / ex 262 ms / map 132 ms / UI 10 ms；未完成：reader PRAGMA 统一、后台全量刷新、P0 N≥20/RSS/146k 双样本 |
 | 2026-12-09 | spec | docs/specs/2026-12-09-Spec-DbFirstLoadSpeedup-v1.2.md | **大库首次加载提速方案 v1.2（两轮独立评审后）** — 核心=7 列列表投影（2.76 s→0.96 s）+ 完整 profile 按 IndexId 懒加载；并行启动、删 exPos_/rowPos_ 死 map、单 map+真 move、删空转 computeBatch、搜索去重建、计数后台化（含 :288 回退）、reader 合并；删除 TEMP/Subid 索引/启动 scoped/备注持久化假设；P4.5 修 syncHistoryFor(before) 并新增分块 getByIndexIds；验收含 409/146k 双样本与 t0/t_end 预算；评审 `docs/reviews/2026-12-09-Review-DbFirstLoadSpeedup-v1.0.md`（FAIL）与 `…-v1.1.md`（PASS WITH CHANGES） |
 | 2026-12-09 | impl | docs/specs/2026-12-04-Spec-TaskReportHoverTabGate-v1.0.md | **报告浮层改到记录上方** — 用 `GetItemRect(LVIR_BOUNDS)+ClientToScreen` 的真实记录矩形定位，底边=记录上边-6 px；上方放不下时放记录下方；两种位置均不与记录相交；`UI_TASKREPORTHOVER` 新增 `popup.bottom <= row.top` 断言（3/3）；非 UI 71/71（114.52 s）、build-and-test EXIT 0（316.14 s）；Release `v1.6.3-38-g0b368e8` 未发布（规则 7） |

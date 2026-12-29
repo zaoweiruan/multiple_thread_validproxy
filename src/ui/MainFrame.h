@@ -7,6 +7,7 @@
 #include <wx/statusbr.h>
 
 #include <atomic>
+#include <cstdint>
 #include <string>
 
 #include "ConfigReader.h"
@@ -107,6 +108,7 @@ void onMenuLanguage(wxCommandEvent& event);
     void onToolCancel(wxCommandEvent& event);
     void onToolSync(wxCommandEvent& event);
     void onStatusUpdate(StatusUpdateEvent& event);
+    void onMoveProxiesToSub(MoveProxiesToSubEvent& event);
     void rewriteRefreshStatusText();
     void onOnlineProbeFinished(OnlineProbeFinishedEvent& event);
     void onResize(wxSizeEvent& event);
@@ -152,6 +154,9 @@ void onMenuLanguage(wxCommandEvent& event);
     bool initialSubsLoaded_{false};  // Guard: auto-load proxies on first async subscription load
     bool initialProxiesLoaded_{false};  // Parallel proxy cache loaded
     std::string initialSubId_;          // First subscription selected after startup
+    // Largest SubListLoadedEvent requestSeq applied so far; stale async
+    // subscription loads with a smaller seq are ignored.
+    std::uint64_t lastSubListRequestSeq_{0};
     config::AppConfig config_;
     wxTimer* netMonTimer_{nullptr};
     wxPanel* netMonPanel_{nullptr};

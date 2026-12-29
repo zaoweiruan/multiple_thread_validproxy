@@ -418,6 +418,11 @@ Bind(wxEVT_PROXY_LIST_LOADED, [this](ProxyListLoadedEvent& evt) {
 
 // ── Async subscription list loaded ────────────────────────────
 Bind(wxEVT_SUB_LIST_LOADED, [this](SubListLoadedEvent& evt) {
+    if (evt.getRequestSeq() < lastSubListRequestSeq_) {
+        // Stale async delivery: a newer subscription load already applied.
+        return;
+    }
+    lastSubListRequestSeq_ = evt.getRequestSeq();
     if (subPanel_) {
         std::vector<db::models::Subitem> subs = evt.takeSubs();
 
@@ -452,6 +457,9 @@ Bind(wxEVT_SUB_LIST_LOADED, [this](SubListLoadedEvent& evt) {
     }
 });
       
+// ── Proxy drag-and-drop move to another subscription ──────────
+Bind(wxEVT_MOVE_PROXIES_TO_SUB, &MainFrame::onMoveProxiesToSub, this);
+
 // Bind proxy selection to update detail panel and button/menu states
        Bind(wxEVT_PROXY_SELECTION, [this](ProxySelectionEvent& evt) {
            if (detailPanel_ && controller_) {
@@ -736,6 +744,98 @@ void MainFrame::setStatusNotice(const wxString& text) {
     statusTextPending_ = std::string(text.utf8_string());
     statusTextProtected_ = true;
     setStatusText(0, text);
+}
+
+void MainFrame::onMoveProxiesToSub(MoveProxiesToSubEvent& event) {
+    if (controller_ == nullptr) {
+        return;
+    }
+    syncToolbarState();
+
+    const std::vector<std::string> indexIds = event.takeIndexIds();
+    const std::string targetSubId = event.getTargetSubId();
+    std::string targetName = controller_->getSubscriptionRemarks(targetSubId);
+    if (targetName.empty()) {
+        targetName = targetSubId;
+    }
+
+    setStatusNotice(i18n::wxf(
+        i18n::StrId::ProxyList_Status_MovingProxies,
+        { wxString::Format("%d", static_cast<int>(indexIds.size())),
+          wxString::FromUTF8(targetName.c_str()) }));
+
+    MoveProxiesOutcome outcome;
+    {
+        wxBusyCursor busy;
+        outcome = controller_->moveProxiesToSubscription(indexIds, targetSubId);
+    }
+
+    switch (outcome.status) {
+        case MoveProxiesStatus::Busy: {
+            wxMessageBox(i18n::wx(i18n::StrId::ProxyList_Move_Busy),
+                         i18n::wx(i18n::StrId::ProxyList_Dialog_MoveTitle),
+                         wxOK | wxICON_WARNING, this);
+            return;
+        }
+        case MoveProxiesStatus::InvalidTarget: {
+            wxMessageBox(i18n::wx(i18n::StrId::ProxyList_Move_InvalidTarget),
+                         i18n::wx(i18n::StrId::ProxyList_Dialog_MoveTitle),
+                         wxOK | wxICON_WARNING, this);
+            Logger::write("[MainFrame] Move proxies: invalid target subId=" + targetSubId,
+                          LogLevel::WARN);
+            controller_->loadSubscriptionsAsync(this);
+            return;
+        }
+        case MoveProxiesStatus::DbError: {
+            wxMessageBox(i18n::wx(i18n::StrId::ProxyList_Move_DbError),
+                         i18n::wx(i18n::StrId::ProxyList_Dialog_MoveTitle),
+                         wxOK | wxICON_ERROR, this);
+            Logger::write("[MainFrame] Move proxies: database error moving "
+                              + std::to_string(outcome.requestedCount)
+                              + " proxies to subId=" + targetSubId,
+                          LogLevel::ERR);
+            return;
+        }
+        case MoveProxiesStatus::Ok:
+        default:
+            break;
+    }
+
+    if (outcome.movedCount == 0) {
+        setStatusNotice(i18n::wx(i18n::StrId::ProxyList_Status_MoveNone));
+        return;
+    }
+
+    // Capture the pre-move selection before applyProxiesMoved() resets the view.
+    const std::string selIdBefore =
+        proxyPanel_ ? proxyPanel_->getSelectedIndexId() : std::string();
+    (void)selIdBefore;
+    if (proxyPanel_) {
+        proxyPanel_->applyProxiesMoved(indexIds, targetSubId);
+    }
+
+    // Refresh the detail panel for whatever the proxy list ended up selecting
+    // (the preserved row or the new first row); clear it when nothing is left.
+    const std::string postSelId =
+        proxyPanel_ ? proxyPanel_->getSelectedIndexId() : std::string();
+    if (detailPanel_) {
+        if (!postSelId.empty()) {
+            std::optional<db::models::Profileitem> proxyOpt =
+                controller_->getProxyByIndexId(postSelId);
+            const db::models::Profileitem* proxy =
+                proxyOpt.has_value() ? &*proxyOpt : nullptr;
+            detailPanel_->UpdateDetail(postSelId, "", "", "", "", 0, "", proxy);
+        } else {
+            detailPanel_->UpdateDetail("", "", "", "", "", 0, "", nullptr);
+        }
+    }
+
+    controller_->loadSubscriptionsAsync(this);
+    setStatusNotice(i18n::wxf(
+        i18n::StrId::ProxyList_Status_MoveSuccess,
+        { wxString::Format("%d", outcome.movedCount),
+          wxString::FromUTF8(targetName.c_str()),
+          wxString::Format("%d", outcome.skippedCount) }));
 }
 
 void MainFrame::setLogFileLabel(const std::string& filePath) {
