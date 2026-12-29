@@ -777,6 +777,7 @@ if(wxWidgets_FOUND)
         src/ui/ProxyListPanel.h
         src/ui/ProxyListPanel.cpp
         src/ProxyDragDropPayload.cpp
+        src/ProxyListSearch.cpp
         src/ProxyMoveService.cpp
         src/ui/ProxyDetailPanel.h
         src/ui/ProxyDetailPanel.cpp
@@ -1018,6 +1019,7 @@ add_dependencies(validproxy update_version_h)
         tests/test_proxy_drag_drop.cpp
         tests/wx_test_manifest.rc
         src/ProxyDragDropPayload.cpp
+        src/ProxyListSearch.cpp
         src/ProxyMoveService.cpp
         src/ProfileitemDAO.cpp
         src/ui/SubscriptionListModel.cpp

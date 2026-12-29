@@ -20,6 +20,7 @@
 
 #include "Profileitem.h"
 #include "ProxyDragDropPayload.h"
+#include "ProxyListSearch.h"
 #include "ProxyMoveService.h"
 #include "SubscriptionPanel.h"
 
@@ -946,6 +947,110 @@ TEST_F(SubscriptionRefreshSelectionTest, AllFlagTakesPrecedenceOverSubId) {
         resolveSelectionAfterRefresh(true, true, "20", available);
     EXPECT_EQ(sel.kind, SubscriptionRefreshSelectionKind::All);
     EXPECT_TRUE(sel.subId.empty());
+}
+
+// ---------------------------------------------------------------------------
+// Proxy search helper: ASCII-only case-insensitive match + subscription
+// intersection (pure C++ helper used by ProxyListPanel::rebuildVisibleProxies)
+// ---------------------------------------------------------------------------
+
+class ProxyListSearchTest : public ::testing::Test {
+protected:
+    static db::models::Profileitem makeProxy(const std::string& indexId,
+                                             const std::string& subId,
+                                             const std::string& address,
+                                             const std::string& remarks,
+                                             const std::string& region) {
+        db::models::Profileitem p;
+        p.indexid = indexId;
+        p.subid = subId;
+        p.address = address;
+        p.remarks = remarks;
+        p.region = region;
+        return p;
+    }
+};
+
+TEST_F(ProxyListSearchTest, AsciiLowerFoldsOnlyAsciiLetters) {
+    const std::string raw =
+        std::string("AbC") + "\xC3\x84\xC3\x96\xC3\x9C" + "_xyz";
+    const std::string expected =
+        std::string("abc") + "\xC3\x84\xC3\x96\xC3\x9C" + "_xyz";
+    EXPECT_EQ(proxy_search::asciiLower(raw), expected);
+
+    // Non-ASCII uppercase bytes (U+00C4 etc.) are not folded.
+    const std::string nonAsciiUpper = "\xC3\x84\xC3\x96\xC3\x9C";
+    EXPECT_EQ(proxy_search::asciiLower(nonAsciiUpper), nonAsciiUpper);
+}
+
+TEST_F(ProxyListSearchTest, CaseInsensitiveMatchAcrossAllFields) {
+    const db::models::Profileitem p =
+        makeProxy("NodeA1", "s1", "US.Example.COM", "MyRemark", "Japan");
+
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("US")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("us")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("Us")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("example")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("myremark")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("japan")));
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("nodea")));
+    EXPECT_FALSE(proxy_search::matchesSearchQuery(p, proxy_search::asciiLower("europe")));
+
+    // Empty query matches every row.
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, ""));
+}
+
+TEST_F(ProxyListSearchTest, NonAsciiBytesArePreservedAndMatched) {
+    // UTF-8 for "节点" followed by ASCII 'A'.
+    const std::string chinese = "\xE8\x8A\x82\xE7\x82\xB9";
+    const db::models::Profileitem p =
+        makeProxy("id1", "s1", "10.0.0.1", chinese + "A", "");
+
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(
+        p, proxy_search::asciiLower(chinese)));
+    // ASCII 'A' is folded to 'a'; the Chinese bytes are untouched.
+    EXPECT_TRUE(proxy_search::matchesSearchQuery(p, "a"));
+    EXPECT_FALSE(proxy_search::matchesSearchQuery(
+        p, proxy_search::asciiLower(chinese + "B")));
+}
+
+TEST_F(ProxyListSearchTest, FilterVisibleProxiesIntersectsSubscriptionAndSearch) {
+    std::vector<db::models::Profileitem> all;
+    all.push_back(makeProxy("p1", "A", "us.example.com", "alpha", "US"));
+    all.push_back(makeProxy("p2", "A", "de.example.com", "beta", "DE"));
+    all.push_back(makeProxy("p3", "B", "us.other.com", "gamma", "US"));
+    all.push_back(makeProxy("p4", "", "node.example.com", "delta", ""));
+
+    // Subscription + search intersection.
+    const std::vector<db::models::Profileitem> usInA =
+        proxy_search::filterVisibleProxies(all, "A", "US");
+    ASSERT_EQ(usInA.size(), 1u);
+    EXPECT_EQ(usInA[0].indexid, "p1");
+
+    // US / us / Us hit the same result.
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "A", "us").size(), 1u);
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "A", "Us").size(), 1u);
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "A", "Us")[0].indexid, "p1");
+
+    // Subscription filter only (empty query): all rows of A.
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "A", "").size(), 2u);
+    // Search only (empty subscription): matches across all subscriptions.
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "", "us").size(), 2u);
+    // Empty subscription + empty query: all rows.
+    EXPECT_EQ(proxy_search::filterVisibleProxies(all, "", "").size(), 4u);
+
+    // Empty subscription present in data (p4) is kept for empty filter.
+    const std::vector<db::models::Profileitem> nodeRows =
+        proxy_search::filterVisibleProxies(all, "", "node");
+    ASSERT_EQ(nodeRows.size(), 1u);
+    EXPECT_EQ(nodeRows[0].indexid, "p4");
+
+    // Empty / missing boundaries.
+    EXPECT_TRUE(proxy_search::filterVisibleProxies(all, "missing", "").empty());
+    EXPECT_TRUE(proxy_search::filterVisibleProxies(all, "A", "zzz").empty());
+    const std::vector<db::models::Profileitem> emptyInput;
+    EXPECT_TRUE(proxy_search::filterVisibleProxies(emptyInput, "", "").empty());
+    EXPECT_TRUE(proxy_search::filterVisibleProxies(emptyInput, "A", "us").empty());
 }
 
 } // namespace

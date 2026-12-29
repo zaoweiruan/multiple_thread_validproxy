@@ -3,16 +3,21 @@
 #include "AppController.h"
 #include "Events.h"
 #include "Logger.h"
+#include "ProxyDragDropPayload.h"
+#include "ProxyListSearch.h"
 #include "Utils.h"
 #include "MainFrame.h"
 #include "TestOnlineResultDialog.h"
 
 #include <wx/sizer.h>
 #include <wx/dataview.h>
+#include <wx/dataobj.h>
+#include <wx/dnd.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 
 #include <chrono>
+#include <unordered_set>
 
 // Double-click timeout for MSW workaround.
 // wxDataViewMainWindow registers its window class without CS_DBLCLKS on MSW,
@@ -116,6 +121,12 @@ ProxyListPanel::ProxyListPanel(wxWindow* parent, AppController* controller,
         wxCommandEvent dummy;
         onStartProxy(dummy);
     });
+
+    // Drag source: proxies are dragged to a subscription row as the custom
+    // index-id payload (see onBeginDrag).
+    listCtrl_->EnableDragSource(
+        wxDataFormat(wxString::FromUTF8(ui::drag_drop::kProxyDragFormatId)));
+    Bind(wxEVT_DATAVIEW_ITEM_BEGIN_DRAG, &ProxyListPanel::onBeginDrag, this);
 }
 
 ProxyListPanel::~ProxyListPanel() {
@@ -369,41 +380,66 @@ void ProxyListPanel::applySubscriptionFilter(const std::string& subId) {
     }
 
     currentSubId_ = subId;
-    if (subId.empty()) {
-        // Avoid a 53k-Profileitem deep copy when the displayed list already
-        // holds the unfiltered cache (common during batch-test row updates
-        // that switch back to "All" repeatedly). The generation check makes
-        // the skip safe: allProxies_ only changes on a full reload, which
-        // increments allProxiesGen_.
-        if (!proxiesFull_ || proxiesGen_ != allProxiesGen_) {
-            proxies_ = allProxies_;
-            proxiesGen_ = allProxiesGen_;
-            proxiesFull_ = true;
-        }
-    } else {
-        proxies_.clear();
-        for (const db::models::Profileitem& p : allProxies_) {
-            if (p.subid == subId) {
-                proxies_.push_back(p);
-            }
-        }
-        proxiesGen_ = allProxiesGen_;
-        proxiesFull_ = false;
-    }
-
-    sortState_.column = -1;
-    sortState_.direction = SortDirection::None;
-
-    model_->setDataWithoutRebuild(&proxies_, &exItems_);
-    // Double-Reset workaround (see filterBySearch): Reset(N) alone may keep
-    // stale m_list entries in some wxWidgets versions.
-    model_->Reset(0);
-    model_->Reset(static_cast<unsigned int>(proxies_.size()));
-    model_->detectIdOffset();
+    rebuildVisibleProxies(false);
 
     if (!proxies_.empty()) {
         if (!listCtrl_->GetSelection().IsOk()) {
             selectFirstProxy();
+        }
+    }
+}
+
+void ProxyListPanel::rebuildVisibleProxies(bool preserveSort) {
+    const bool unfiltered = currentSubId_.empty() && lastSearchQuery_.IsEmpty();
+
+    if (unfiltered && proxiesFull_ && proxiesGen_ == allProxiesGen_) {
+        // Already holding the unfiltered cache: skip the deep copy.
+    } else if (unfiltered) {
+        proxies_ = allProxies_;
+        proxiesFull_ = true;
+        proxiesGen_ = allProxiesGen_;
+    } else {
+        proxies_ = proxy_search::filterVisibleProxies(
+            allProxies_, currentSubId_,
+            lastSearchQuery_.ToStdString(wxConvUTF8));
+        proxiesFull_ = false;
+        proxiesGen_ = allProxiesGen_;
+    }
+
+    const SortState prevSort = sortState_;
+    // Update model and reset view. Maps are keyed by indexId and independent
+    // of the filtered subset, so a full rebuildMaps() over 320k rows per
+    // keystroke is unnecessary.
+    model_->setDataWithoutRebuild(&proxies_, &exItems_);
+    // Double-Reset workaround: Reset(N) alone may keep stale m_list entries
+    // from a previous state in some wxWidgets versions, causing
+    // getDataIndex(row) to return indices >= proxies_->size().
+    model_->Reset(0);
+    model_->Reset(static_cast<unsigned int>(proxies_.size()));
+    model_->detectIdOffset();
+
+    if (preserveSort) {
+        if (prevSort.direction != SortDirection::None) {
+            sortState_ = prevSort;
+            wxDataViewColumn* dvCol = resolveColumnByModel(sortState_.column);
+            if (dvCol != nullptr) {
+                dvCol->SetSortOrder(sortState_.direction == SortDirection::Asc);
+            }
+            model_->Resort();
+        } else {
+            sortState_.column = -1;
+            sortState_.direction = SortDirection::None;
+            wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
+            if (currentSort != nullptr) {
+                currentSort->UnsetAsSortKey();
+            }
+        }
+    } else {
+        sortState_.column = -1;
+        sortState_.direction = SortDirection::None;
+        wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
+        if (currentSort != nullptr) {
+            currentSort->UnsetAsSortKey();
         }
     }
 }
@@ -496,6 +532,58 @@ void ProxyListPanel::selectProxyByIndexId(const std::string& indexId) {
         wxDataViewItem item = model_->GetItem(static_cast<unsigned int>(row));
         listCtrl_->Select(item);
         listCtrl_->EnsureVisible(item);
+    }
+}
+
+std::string ProxyListPanel::getSelectedIndexId() const {
+    if (model_ == nullptr || listCtrl_ == nullptr) {
+        return "";
+    }
+    wxDataViewItem sel = listCtrl_->GetSelection();
+    if (!sel.IsOk()) {
+        return "";
+    }
+    const unsigned int viewRow = model_->GetRow(sel);
+    if (viewRow == static_cast<unsigned int>(-1)) {
+        return "";
+    }
+    return model_->getIndexIdAtRow(viewRow);
+}
+
+void ProxyListPanel::applyProxiesMoved(const std::vector<std::string>& indexIds,
+                                       const std::string& targetSubId) {
+    if (indexIds.empty()) {
+        return;
+    }
+
+    const std::unordered_set<std::string> hitIds(indexIds.begin(), indexIds.end());
+    for (db::models::Profileitem& p : allProxies_) {
+        if (hitIds.find(p.indexid) != hitIds.end()) {
+            p.subid = targetSubId;
+        }
+    }
+    ++allProxiesGen_;
+    proxiesFull_ = false;
+    proxiesGen_ = 0;
+
+    if (!cacheReady_) {
+        return;
+    }
+
+    // Capture the selection before Reset() clears the view.
+    const std::string prevSelectedIndexId = getSelectedIndexId();
+
+    rebuildVisibleProxies(true);
+
+    if (!prevSelectedIndexId.empty() &&
+        model_->findRowByIndexId(prevSelectedIndexId) >= 0) {
+        selectProxyByIndexId(prevSelectedIndexId);
+    } else if (!proxies_.empty()) {
+        selectFirstProxy();
+    } else {
+        listCtrl_->UnselectAll();
+        lastSelItem_ = wxDataViewItem();
+        lastSelTime_ = 0;
     }
 }
 
@@ -983,51 +1071,86 @@ void ProxyListPanel::onSelectionChanged(wxDataViewEvent& event) {
     (void)event;
 }
 
-// -------------------------------------------------------------------
-// Filter proxies by search query (case-insensitive match on address,
-// remark, indexId)
-// -------------------------------------------------------------------
-void ProxyListPanel::filterBySearch(const wxString& query) {
-    if (query.IsEmpty()) {
-        proxies_ = allProxies_;  // Restore unfiltered list
-        proxiesFull_ = true;
-        proxiesGen_ = allProxiesGen_;
-    } else {
-        std::string q = query.Lower().ToStdString();
-        proxies_.clear();
-        for (const db::models::Profileitem& p : allProxies_) {
-            if (p.address.find(q) != std::string::npos ||
-                p.remarks.find(q) != std::string::npos ||
-                p.region.find(q) != std::string::npos ||
-                p.indexid.find(q) != std::string::npos) {
-                proxies_.push_back(p);
-            }
+void ProxyListPanel::onBeginDrag(wxDataViewEvent& event) {
+    if (model_ == nullptr || !event.GetItem().IsOk()) {
+        event.Veto();
+        return;
+    }
+    const wxDataViewItem draggedItem = event.GetItem();
+
+    wxDataViewItemArray selItems;
+    listCtrl_->GetSelections(selItems);
+
+    bool draggedIsSelected = false;
+    for (std::size_t i = 0; i < selItems.GetCount(); ++i) {
+        if (selItems[i].IsOk() && selItems[i].GetID() == draggedItem.GetID()) {
+            draggedIsSelected = true;
+            break;
         }
-        proxiesFull_ = false;
-        proxiesGen_ = allProxiesGen_;
     }
 
-    // Update model and reset view (preserving sort state if active).
-    // Maps are keyed by indexId and independent of the filtered subset, so a
-    // full rebuildMaps() over 320k rows per keystroke is unnecessary.
-    model_->setDataWithoutRebuild(&proxies_, &exItems_);
-    if (sortState_.direction != SortDirection::None) {
-        // Double-Reset workaround: Reset(N) alone may keep stale m_list entries
-        // from a previous state in some wxWidgets versions, causing getDataIndex(row)
-        // to return indices >= proxies_->size() — the last record(s) appear blank.
-        model_->Reset(0);
-        model_->Reset(static_cast<unsigned int>(proxies_.size()));
-        model_->detectIdOffset();
-        wxDataViewColumn* dvCol = resolveColumnByModel(sortState_.column);
-        if (dvCol) {
-            dvCol->SetSortOrder(sortState_.direction == SortDirection::Asc);
+    std::vector<std::string> indexIds;
+    if (draggedIsSelected) {
+        for (std::size_t i = 0; i < selItems.GetCount(); ++i) {
+            const wxDataViewItem& item = selItems[i];
+            if (!item.IsOk()) {
+                continue;
+            }
+            const unsigned int viewRow = model_->GetRow(item);
+            if (viewRow == static_cast<unsigned int>(-1)) {
+                continue;
+            }
+            const std::string indexId = model_->getIndexIdAtRow(viewRow);
+            if (!indexId.empty()) {
+                indexIds.push_back(indexId);
+            }
         }
-        model_->Resort();
     } else {
-        model_->Reset(0);
-        model_->Reset(static_cast<unsigned int>(proxies_.size()));
-        model_->detectIdOffset();
+        const unsigned int viewRow = model_->GetRow(draggedItem);
+        if (viewRow != static_cast<unsigned int>(-1)) {
+            const std::string indexId = model_->getIndexIdAtRow(viewRow);
+            if (!indexId.empty()) {
+                indexIds.push_back(indexId);
+            }
+        }
     }
+
+    const std::string payload = ui::drag_drop::encodeIndexIds(indexIds);
+    if (payload.empty()) {
+        event.Veto();
+        return;
+    }
+
+    const std::vector<std::string> normalized = ui::drag_drop::normalizeIndexIds(indexIds);
+    if (normalized.size() > 1) {
+        wxWindow* topLevel = wxGetTopLevelParent(this);
+        if (topLevel != nullptr && topLevel != this) {
+            static_cast<MainFrame*>(topLevel)->setStatusNotice(
+                i18n::wxf(i18n::StrId::ProxyList_Status_DraggingProxies,
+                          { wxString::Format("%d", static_cast<int>(normalized.size())) }));
+        }
+    }
+
+    // Reset the double-click emulation state so the drag start does not count
+    // as the first click of a double-click sequence.
+    lastSelItem_ = wxDataViewItem();
+    lastSelTime_ = 0;
+
+    wxCustomDataObject* dataObj = new wxCustomDataObject(
+        wxDataFormat(wxString::FromUTF8(ui::drag_drop::kProxyDragFormatId)));
+    dataObj->SetData(payload.size(), payload.data());
+    // Ownership of dataObj transfers to the data view (deleted after drag).
+    event.SetDataObject(dataObj);
+    event.SetDragFlags(wxDrag_DefaultMove);
+}
+
+// -------------------------------------------------------------------
+// Filter proxies by search query (case-insensitive match on address,
+// remark, indexId), intersected with the current subscription filter.
+// -------------------------------------------------------------------
+void ProxyListPanel::filterBySearch(const wxString& query) {
+    lastSearchQuery_ = query;
+    rebuildVisibleProxies(true);
 }
 
 // -------------------------------------------------------------------

@@ -60,11 +60,23 @@ public:
     void applySubscriptionFilter(const std::string& subId);
     void selectProxyByIndexId(const std::string& indexId);
     void filterBySearch(const wxString& query);
+    // Incrementally apply a completed drag-and-drop move: retag matching
+    // allProxies_ rows, rebuild the visible view (preserving sort), and
+    // restore a deterministic selection.  Does not touch lastSearchQuery_.
+    void applyProxiesMoved(const std::vector<std::string>& indexIds,
+                           const std::string& targetSubId);
+    // indexId of the currently selected row, or empty when none/invalid.
+    std::string getSelectedIndexId() const;
     bool HasSelection() const;
     void RefreshContextMenu();
 
 private:
     enum class SortDirection { None, Asc, Desc };
+
+    void onBeginDrag(wxDataViewEvent& event);
+    // Rebuild proxies_ from allProxies_ using the intersection of
+    // currentSubId_ and lastSearchQuery_ (ASCII case-insensitive).
+    void rebuildVisibleProxies(bool preserveSort);
 
     void onContextMenu(wxDataViewEvent& event);
     void onTestProxy(wxCommandEvent& event);
@@ -132,6 +144,8 @@ private:
     // cannot decide whether "All" needs a copy (2026-12-10 fix).
     bool proxiesFull_{false};
     std::string currentSubId_;  // Track current subscription filter for reload
+    // Latest proxy search query; only filterBySearch() updates it.
+    wxString lastSearchQuery_;
     // True once a load path has populated allProxies_/exItems_/model maps;
     // gates the in-memory fast path of applySubscriptionFilter().
     bool cacheReady_ = false;
