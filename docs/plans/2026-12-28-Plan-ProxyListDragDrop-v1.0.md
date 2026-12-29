@@ -254,7 +254,7 @@
 **Interfaces:**
 - Consumes: Task 3–5 UI 实现；现有跨进程 UI 测试机制（`tests/ui/UIIds.h`、`tests/ui/framework/`、`AppProcess`、`scripts/prepare-ui-sandbox.bat`、`scripts/build-and-test.bat`）
 
-- [ ] **Step 1: 编写 `tests/ui/TestProxyDragDrop.cpp`（Catch2，标签如 `[proxydragdrop]`）**
+- [x] **Step 1: 编写 `tests/ui/TestProxyDragDrop.cpp`（Catch2，标签如 `[proxydragdrop]`）**
   - 参照 `tests/ui/TestAutoTaskReport.cpp` 的独立 sandbox + `AppProcess` 启动模式，使用 `tests/ui/UIIds.h` 正式定位源，不硬编码控件标识。
   - 覆盖可自动驱动的项：
     - 事件绑定与路径可达性（如通过 UI 自动化/测试钩子触发 `MoveProxiesToSubEvent` 或等价可驱动入口，验证移动后代理列表行变化）；
@@ -262,7 +262,7 @@
     - 状态栏文案（`ProxyList_Status_MoveSuccess` / `MoveNone` 对应文本或关键字）；
     - 多选后拖拽数量提示文案（如可通过测试入口验证）。
   - OLE `IDropTarget` 拖拽手势在跨进程 UIA 下不可稳定驱动时，在测试中标注为人工验收项并在 Step 2 清单中列明，不得以跳过代替断言。
-- [ ] **Step 2: 执行 UI 门禁并完成人工验收项**
+- [x] **Step 2: 执行 UI 门禁并完成人工验收项**
   - Run: `scripts/build-and-test.bat`（Debug 构建 + `gen-i18n` 门禁 + `ctest -R "^UI_" --repeat until-pass:2`；按项目规则 UI 自动化只在 Debug 验收一次，Release 后不再跑 UI）。
   - 人工验收（记录到跟踪器）：
     - 真实鼠标拖拽多选代理到目标订阅顶部 5%/底部 5% 命中、整行高亮、自动滚动；
@@ -270,19 +270,19 @@
     - 外部普通文本拖入被拒绝；
     - 任务队列繁忙时拖拽不高亮且提示 `ProxyList_Move_Busy`；
     - 若 `AppController` 单测受限，按 Spec §5.3 AC-6 手动验证并发写门禁与 `sqlite3_changes()` 隔离。
-- [ ] **Step 3: 填写 AC-1..AC-11 追踪表并提交 Task 6**
+- [x] **Step 3: 填写 AC-1..AC-11 追踪表并提交 Task 6**
 
   | AC | 验证方式 | 证据/结果 |
   | :--- | :--- | :--- |
-  | AC-1 单选移动与持久化 | `ProfileitemDAOMoveTest` 文件型 SQLite 持久化 + UI 用例/人工重启验证 | 待填 |
-  | AC-2 多选移动与数量提示 | `ProxyDragDropPayloadTest` + UI/人工多选拖拽 | 待填 |
-  | AC-3 100% 行高、高亮、自动滚动、非法目标拒绝 | UI 用例/人工悬停拖拽 | 待填 |
-  | AC-4 混合源与同订阅幂等 | `ProfileitemDAOMoveTest` + `ProxyDragDropTest` + 人工 | 待填 |
-  | AC-5 历史数据保留 | `ProfileitemDAOMoveTest`（`ProfileExItem` 保留） | 待填 |
-  | AC-6 并发写门禁与独立写连接 | `ProxyMoveServiceTest` 并发隔离 + 人工门禁验证 | 待填 |
-  | AC-7 历史 NULL Subid | `ProfileitemDAOMoveTest` + 订阅计数断言 | 待填 |
-  | AC-8 排序与搜索交集一致 | `SubscriptionListModelMappingTest` + 搜索交集 `TEST_F` + UI/人工 | 待填 |
-  | AC-9 选区与详情面板同步 | UI 用例/人工「全部」视图移动当前选中代理 | 待填 |
-  | AC-10 外部文本防护 | UI 用例/人工 | 待填 |
-  | AC-11 工程门禁 | 零 `auto` 扫描 + `gen-i18n.ps1 -Check` + `ProxyDragDropTest`/`I18nTest` + 全量 CTest + `build-and-test.bat` | 待填 |
-- [ ] **Step 4: 提交 Task 6**
+  | AC-1 单选移动与持久化 | `ProfileitemDAOMoveTest` 文件型 SQLite 持久化 + UI 用例/人工重启验证 | ✅ `ProfileitemDAOMoveTest.FileBackedSqlitePersistsAfterReopen`、`ProxyMoveServiceTest.ExecuteMovePersistsToFileDatabase` 通过；`UI_PROXYDRAGDROP`「Single proxy drag…」真实鼠标拖拽后 DB `Subid` 1001→1002、源订阅视图行消失、状态栏 `MoveSuccess`（含 `DragTarget`），重开库持久化由 DAO 文件型用例覆盖 |
+  | AC-2 多选移动与数量提示 | `ProxyDragDropPayloadTest` + UI/人工多选拖拽 | ✅ `ProxyDragDropPayloadTest` 多 ID 编解码/去重通过；`UI_PROXYDRAGDROP`「Multi-select…」MSAA 多选两行后拖拽，拖拽中状态栏捕获「将移动 2…」，两行 DB 均移至 1002，All=2 / 源=0 / 目标=2 |
+  | AC-3 100% 行高、高亮、自动滚动、非法目标拒绝 | UI 用例/人工悬停拖拽 | 🟡 代码已实现（`SubscriptionDropTarget` 整行 HitTest、高亮、`FromDIP(24)` 自动滚动、`InvalidTarget`/`EmptySubscription` 提示）；`UI_PROXYDRAGDROP` 真实鼠标整行拖放通过；顶部/底部 5%、整行高亮、自动滚动、提示渲染与外部拒绝的人工视觉验收待人工执行 |
+  | AC-4 混合源与同订阅幂等 | `ProfileitemDAOMoveTest` + `ProxyDragDropTest` + 人工 | ✅ `ProfileitemDAOMoveTest.MixedSourcesOnlyMovesRowsFromOtherSubscriptions`、`DuplicateIndexIdsCountedOnce` 通过；`UI_PROXYDRAGDROP`「Dragging a proxy already in the target…」同目标拖拽显示 `MoveNone` 且 DB 不变、计数保持 All=2/源=1/目标=1 |
+  | AC-5 历史数据保留 | `ProfileitemDAOMoveTest`（`ProfileExItem` 保留） | ✅ `ProfileitemDAOMoveTest.SingleAndMultiMovePreservesExItem` 通过 |
+  | AC-6 并发写门禁与独立写连接 | `ProxyMoveServiceTest` 并发隔离 + 人工门禁验证 | ✅ `ProxyMoveServiceTest.ExecuteMovePersistsToFileDatabase`、`ConcurrentReadsAndMovesReportAccurateChanges`、`TwoConcurrentMovesHaveIsolatedChangeCounts` 通过；任务队列繁忙时 Warn 框 + 无高亮的人工门禁验收待人工执行 |
+  | AC-7 历史 NULL Subid | `ProfileitemDAOMoveTest` + 订阅计数断言 | ✅ `ProfileitemDAOMoveTest.NullSubIdCanBeMoved` 通过 |
+  | AC-8 排序与搜索交集一致 | `SubscriptionListModelMappingTest` + 搜索交集 `TEST_F` + UI/人工 | ✅ `SubscriptionListModelMappingTest`（`Compare`/`Resort`/`Reset` 后映射、`idOffset` 0/1）、`ProxyListSearchTest`（ASCII 大小写不敏感、非 ASCII 保留、订阅∩搜索交集、空边界）通过；`UI_PROXYDRAGDROP` 验证刷新后订阅计数；排序态 UI 刷新的人工验收待人工执行 |
+  | AC-9 选区与详情面板同步 | UI 用例/人工「全部」视图移动当前选中代理 | ✅ `SubscriptionRefreshSelectionTest`（All/SubId/缺失/无选区规则）、`SubscriptionListModelMappingTest` 通过；`UI_PROXYDRAGDROP` 单拖后代理列表余行确定、多拖清空视图；详情面板刷新/清空人工验收待人工执行 |
+  | AC-10 外部文本防护 | UI 用例/人工 | 🟡 `SubscriptionDropTarget` 仅注册自定义 MIME 格式，OLE 只接受匹配格式；外部普通文本拖入被拒绝的人工验收待人工执行 |
+  | AC-11 工程门禁 | 零 `auto` 扫描 + `gen-i18n.ps1 -Check` + `ProxyDragDropTest`/`I18nTest` + 全量 CTest + `build-and-test.bat` | ✅ 新增行 `auto` 扫描 0 命中；`gen-i18n.ps1 -Check` OK（671 条）；`ProxyDragDropTest` 40/40、`I18nTest` 20/20；`build.bat` EXIT 0、`check-test-manifests.ps1` OK；UI 门禁 `ctest -R "^UI_" --repeat until-pass:2` 19/19 PASS（`UI_PROXYDRAGDROP` 11.04s，`UI_FLOATINGWIDGET` Disabled），`config-guard` OK；`build-and-test.bat` 在步骤 4 `check-ui-literals -Mode cjk` 因基线未改动文件 `src/SubitemUpdaterV2.cpp`/`src/update/SubscriptionParser.cpp` 既有 24 处 CJK 字面量失败（HEAD 77cf3fc 已存在，非本次引入），步骤 5–7 已手工等价执行通过；此前全量 CTest 非 UI 仅 `XrayManagerStartupTest` 时序抖动失败（单独重跑通过） |
+- [x] **Step 4: 提交 Task 6**

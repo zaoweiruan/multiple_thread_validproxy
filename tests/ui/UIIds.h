@@ -191,5 +191,23 @@ inline const wchar_t* const TaskStatusFailed    = L"FAILED!";
 inline const wchar_t* const TaskStatusCancelled = L"CANCELLED";
 inline const UINT TaskCtxClearAllCmdId = 7500;
 
+// ---------------------------------------------------------------------------
+// Proxy list multi-select drag-and-drop to another subscription
+// (Spec 2026-12-28-Spec-ProxyListDragDrop-v1.1 / AC-1..AC-10).
+// Test data seeded into test/ui-sandbox-proxydragdrop/ui-test.db:
+//   SubItem: 1001 DragSource, 1002 DragTarget
+//   ProfileItem: drag_proxy_1, drag_proxy_2 (in 1001)
+// Subscription list columns: # / 启用 / 名称 ↕ / 有效 ↕ / 代理数 ↕ / 更新 ↕ / ID ↕
+// ---------------------------------------------------------------------------
+inline const wchar_t* const DragTestSourceSubName = L"DragSource";
+inline const wchar_t* const DragTestTargetSubName = L"DragTarget";
+inline const wchar_t* const DragTestProxyOneId    = L"drag_proxy_1";
+inline const wchar_t* const DragTestProxyTwoId    = L"drag_proxy_2";
+inline const wchar_t* const SubscriptionTotalColumnTitle = L"代理数 ↕";
+inline const wchar_t* const StatusMoveSuccessPrefix = L"已移动";
+inline const wchar_t* const StatusMoveNonePrefix    = L"未移动任何代理";
+inline const wchar_t* const StatusDraggingPrefix    = L"将移动";
+inline const wchar_t* const StatusBarClassName      = L"msctls_statusbar32";
+
 } // namespace ids
 } // namespace uitest

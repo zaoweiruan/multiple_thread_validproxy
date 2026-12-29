@@ -2609,6 +2609,7 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
             tests/ui/TestToolbarRegionButton.cpp
             tests/ui/TestLanguageMenu.cpp
             tests/ui/TestAutoTaskReport.cpp
+            tests/ui/TestProxyDragDrop.cpp
         )
         add_executable(UITests ${UI_FRAMEWORK_SOURCES} ${UI_TEST_SOURCES})
     # Static wx/Catch2 on msvcrt-win32 links the C++ runtime into the exe.
@@ -2619,7 +2620,8 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/ui)
         target_link_libraries(UITests PRIVATE
             Catch2::Catch2
-            uiautomationcore oleaut32 uuid
+            uiautomationcore oleaut32 uuid oleacc
+            ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a
             user32 gdi32 gdiplus shell32 ws2_32 iphlpapi)
         # Catch2 来自 vcpkg 预编译静态库；若它由另一版本 GCC 编出（本机为
         # E:/w64devkit GCC 14.2，而 clion-msvcrt 工具链是 GCC 15.2），两份
@@ -2665,6 +2667,9 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
         # 2026-12-01 自动任务子任务报告：自建沙箱 test/ui-sandbox-autotask(-fail)，
         # 共享沙箱仅作为配置基底与种子库来源。
         add_test(NAME UI_AUTOTASKREPORT COMMAND UITests "[autotaskreport]")
+        # 2026-12-29 代理多选拖拽移动至其它订阅（Spec 2026-12-28 v1.1）：
+        # 自建沙箱 test/ui-sandbox-proxydragdrop，种子库取自共享沙箱。
+        add_test(NAME UI_PROXYDRAGDROP COMMAND UITests "[proxydragdrop]")
         set_tests_properties(UI_MAINWINDOW UI_SEARCH UI_CLEAR UI_CHAINPREVIEW PROPERTIES
             TIMEOUT 120
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -2720,6 +2725,10 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             FIXTURES_REQUIRED ui_sandbox
             TIMEOUT 300
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(UI_PROXYDRAGDROP PROPERTIES
+            FIXTURES_REQUIRED ui_sandbox
+            TIMEOUT 300
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         # Point the UI tests at the actual GUI exe for THIS build (VALIDPROXY_BIN_DIR).
         # Default (non-isolated) = <repo>/bin/validproxy.exe, same as the built-in
         # fallback; isolated = <build>/out/bin/validproxy.exe.
@@ -2733,7 +2742,7 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             UI_POOL UI_PORTCLOSE UI_EXITASSERT UI_CHAINPREVIEW UI_WINDOWSENSING
             UI_LAYOUTSENSING UI_BOTTOMVIEW UI_MENUACTION UI_POPUPGUARD
             UI_TASKLEDGER UI_TASKREPORTHOVER UI_TOOLBARREGION UI_LANGUAGEMENU
-            UI_AUTOTASKREPORT
+            UI_AUTOTASKREPORT UI_PROXYDRAGDROP
             UI_SANDBOX_PREP
             PROPERTIES ENVIRONMENT
                 "VALIDPROXY_APP_EXE=${_UI_APP_EXE};VALIDPROXY_APP_ROOT=${_UI_APP_ROOT}")
