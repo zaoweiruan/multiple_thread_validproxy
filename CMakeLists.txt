@@ -422,15 +422,52 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/schema_init.sql)
 
 # ---- Embedded WebDAV credential blob (gitignored; empty when not provisioned) ----
-set(WEBDAV_SECRET_INC ${CMAKE_CURRENT_SOURCE_DIR}/resources/webdav_secret.inc)
-if(EXISTS ${WEBDAV_SECRET_INC})
-    file(READ ${WEBDAV_SECRET_INC} WEBDAV_SECRET_BLOB)
-    message(STATUS "WebDAV credentials: provisioned")
+# Credentials are gitignored and are never fetched implicitly from another
+# worktree/checkout.  Explicit sources (highest priority first):
+#   1. -DVALIDPROXY_WEBDAV_SECRET_FILE=<path>
+#   2. $ENV{VALIDPROXY_WEBDAV_SECRET_FILE}
+#   3. resources/webdav_secret.inc in this source tree (default, optional)
+# An explicitly configured path that is missing or blank is a configure error;
+# the default file may be absent (build succeeds, cloud sync reports
+# "credentials not configured" per Spec 2026-11-13).
+set(VALIDPROXY_WEBDAV_SECRET_FILE "" CACHE FILEPATH
+    "Explicit WebDAV credential blob file (gitignored; default resources/webdav_secret.inc)")
+set(WEBDAV_SECRET_INC "")
+set(WEBDAV_SECRET_SOURCE "")
+if(NOT "${VALIDPROXY_WEBDAV_SECRET_FILE}" STREQUAL "")
+    set(WEBDAV_SECRET_INC "${VALIDPROXY_WEBDAV_SECRET_FILE}")
+    set(WEBDAV_SECRET_SOURCE "-DVALIDPROXY_WEBDAV_SECRET_FILE")
+elseif(NOT "$ENV{VALIDPROXY_WEBDAV_SECRET_FILE}" STREQUAL "")
+    set(WEBDAV_SECRET_INC "$ENV{VALIDPROXY_WEBDAV_SECRET_FILE}")
+    set(WEBDAV_SECRET_SOURCE "environment VALIDPROXY_WEBDAV_SECRET_FILE")
+else()
+    set(WEBDAV_SECRET_INC "${CMAKE_CURRENT_SOURCE_DIR}/resources/webdav_secret.inc")
+    set(WEBDAV_SECRET_SOURCE "resources/webdav_secret.inc")
+endif()
+if(NOT IS_ABSOLUTE "${WEBDAV_SECRET_INC}")
+    get_filename_component(WEBDAV_SECRET_INC "${WEBDAV_SECRET_INC}" ABSOLUTE
+        BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+if(EXISTS "${WEBDAV_SECRET_INC}")
+    file(READ "${WEBDAV_SECRET_INC}" WEBDAV_SECRET_BLOB)
+elseif(NOT "${WEBDAV_SECRET_SOURCE}" STREQUAL "resources/webdav_secret.inc")
+    message(FATAL_ERROR
+        "WebDAV credentials: explicit secret file not found: ${WEBDAV_SECRET_INC} "
+        "(source: ${WEBDAV_SECRET_SOURCE})")
 else()
     set(WEBDAV_SECRET_BLOB "")
-    message(STATUS "WebDAV credentials: NOT provisioned (cloud sync disabled)")
 endif()
 string(STRIP "${WEBDAV_SECRET_BLOB}" WEBDAV_SECRET_BLOB)
+if("${WEBDAV_SECRET_BLOB}" STREQUAL "")
+    if(NOT "${WEBDAV_SECRET_SOURCE}" STREQUAL "resources/webdav_secret.inc")
+        message(FATAL_ERROR
+            "WebDAV credentials: explicit secret file is empty: ${WEBDAV_SECRET_INC} "
+            "(source: ${WEBDAV_SECRET_SOURCE})")
+    endif()
+    message(STATUS "WebDAV credentials: NOT provisioned (cloud sync disabled)")
+else()
+    message(STATUS "WebDAV credentials: provisioned (source: ${WEBDAV_SECRET_SOURCE})")
+endif()
 set(WEBDAV_SECRET_GENERATED ${CMAKE_CURRENT_BINARY_DIR}/generated/WebDavSecret.cpp)
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/WebDavSecret.cpp.in

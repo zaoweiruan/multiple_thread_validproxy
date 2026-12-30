@@ -1,8 +1,8 @@
 # 开发流程规范 (Development Process Rules)
 
-> 版本: v1.6
+> 版本: v1.7
 > 创建日期: 2026-05-11
-> 最后更新: 2026-12-08（v1.6 新增「UI 失败分诊与根因隔离」；v1.5 新增规则 7「UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试」；
+> 最后更新: 2026-12-30（v1.7 规则 6 补充 WebDAV 凭据准备与显式配置入口；v1.6 新增「UI 失败分诊与根因隔离」；v1.5 新增规则 7「UI 自动化只在 Debug 验收一次，Release 不重复跑 UI 测试」；
 > v1.4 新增规则 6「默认发布构建为 Release 全静态，产物固定两个 EXE」；
 > v1.3 新增「只使用环境中的 DLL，禁止复制依赖 DLL」核心规则；
 v1.2 新增「非本会话源码变更不得修改」「库表 Schema 变更基准」「高危数据重建命令」三条核心规则）
@@ -158,6 +158,22 @@ E:\eclipse_workspace\multiple_thread_validproxy\scripts\sync_db_schema.sql
 - `Debug` 构建（`cmake --preset debug`，`build-msvcrt-win32-debug`）**只用于开发/测试**，
   不得作为发布产物；Release 构建会把测试可执行文件输出到共享的 `tests/` 目录
   （与 Debug 同名，属既有约定）。
+- **WebDAV 凭据准备（gitignored，不入库）**：
+  - `resources/webdav_secret.inc` 被 `.gitignore` 忽略，新建 worktree / 新机器 / 新 clone
+    不会自动带入；未配置时构建仍成功，但云端同步统一提示「WebDAV 凭据未配置」。
+  - 准备方式（显式，二选一）：① 运行 `scripts/provision_webdav_secret.py`（凭据经环境
+    变量 `VALIDPROXY_WEBDAV_USER` / `VALIDPROXY_WEBDAV_PASS` 或交互输入提供）；② 从已
+    provisioned 的本地 checkout **显式复制** `resources/webdav_secret.inc` 到本工作区。
+    严禁提交该文件、打印内容或写入日志。
+  - 亦可构建时显式指定外部凭据文件路径（不在源码树自动探测其他 worktree/主分支）：
+    - 优先级：`-DVALIDPROXY_WEBDAV_SECRET_FILE=<path>` > 环境变量
+      `VALIDPROXY_WEBDAV_SECRET_FILE` > 默认 `resources/webdav_secret.inc`；
+    - 示例：`cmake --preset release -DVALIDPROXY_WEBDAV_SECRET_FILE=E:/path/webdav_secret.inc`；
+    - 显式指定的路径不存在或文件为空时，configure 必须 `FATAL_ERROR` 失败；默认文件
+      缺失保持既有 Spec 语义（构建成功、云端禁用）。
+  - 配置检查：configure 日志应出现 `WebDAV credentials: provisioned (source: ...)`；
+    若出现 `WebDAV credentials: NOT provisioned (cloud sync disabled)`，则发布包不含凭据，
+    **Release 发布前必须先完成凭据准备并重新 configure/rebuild**。
 
 **适用范围**：`CMakePresets.json`（`release` 预设）、`scripts/package-win7-release.ps1`、
 `docs/2026-11-17-Reference-ReleasePackaging-v1.0.md`、发布资产上传流程。
