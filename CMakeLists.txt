@@ -813,6 +813,8 @@ if(wxWidgets_FOUND)
         src/ui/ProxyListModel.cpp
         src/ui/ProxyListPanel.h
         src/ui/ProxyListPanel.cpp
+        src/ui/ProxyListSortSync.h
+        src/ui/ProxyListSortSync.cpp
         src/ProxyDragDropPayload.cpp
         src/ProxyListSearch.cpp
         src/ProxyMoveService.cpp
@@ -1022,6 +1024,39 @@ add_dependencies(validproxy update_version_h)
     set_target_properties(test_proxy_list_model PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR})
     add_test(NAME ProxyListModelTest COMMAND test_proxy_list_model)
+
+    # ===== ProxyListPanel sort-state sync regression tests =====
+    # Needs a real GUI wxApp/wxDataViewCtrl: reproduces the wxDataViewTreeNode
+    # branch sort-order cache assert from crash_20261230_141241.dmp.
+    add_executable(test_proxy_list_sort_sync
+        tests/test_proxy_list_sort_sync.cpp
+        tests/wx_test_manifest.rc
+        src/ui/ProxyListSortSync.cpp
+        src/ui/ProxyListModel.cpp
+        src/ProfileExItemDAO.cpp
+        src/Logger.cpp
+        src/LoggerInstance.cpp
+        src/Utils.cpp)
+    target_include_directories(test_proxy_list_sort_sync PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+        "${WX_INCLUDE_DIR}")
+    target_include_directories(test_proxy_list_sort_sync SYSTEM BEFORE PRIVATE
+        "${WX_INCLUDE_DIR}"
+        "${WX_SETUP_INCLUDE_DIR}")
+    target_link_libraries(test_proxy_list_sort_sync PRIVATE
+        gtest
+        wx::wxbase
+        wx::wxcore
+        wx::wxadv
+        wx::wxaui
+        wx::wxhtml
+        wx::wxpropgrid
+        wx::wxnet
+        ${VCPKG_ROOT}/installed/x64-mingw-static/lib/libsqlite3.a)
+    set_target_properties(test_proxy_list_sort_sync PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR})
+    add_test(NAME ProxyListSortSyncTest COMMAND test_proxy_list_sort_sync)
 
     # ===== Auto-task chain display text (needs wx runtime for wxString) =====
     # 回归 2026-11-20：ConfigDialog 的「任务链」曾因返回临时 wxString 的

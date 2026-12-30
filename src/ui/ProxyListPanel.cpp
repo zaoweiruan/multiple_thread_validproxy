@@ -5,6 +5,7 @@
 #include "Logger.h"
 #include "ProxyDragDropPayload.h"
 #include "ProxyListSearch.h"
+#include "ProxyListSortSync.h"
 #include "Utils.h"
 #include "MainFrame.h"
 #include "TestOnlineResultDialog.h"
@@ -163,9 +164,11 @@ void ProxyListPanel::updateProxyList(const std::vector<db::models::Profileitem>&
     proxiesFull_ = true;
 
     model_->setData(&proxies_, &exItems_);
-    model_->Reset(0);
-    model_->Reset(static_cast<unsigned int>(proxies_.size()));
-    model_->detectIdOffset();
+    // Clear the view sort indicator BEFORE Reset(): wxDataViewMainWindow
+    // caches the branch sort order while building the tree, so changing the
+    // column after Reset leaves stale caches that trip the wxASSERT in
+    // PutChildInSortOrder on the next ItemChanged/ValueChanged.
+    resetProxyModel(-1, true);
 
     if (!proxies_.empty()) {
         if (!listCtrl_->GetSelection().IsOk()) {
@@ -307,7 +310,8 @@ void ProxyListPanel::refreshResultsFor(const std::vector<std::string>& indexIds)
     bool anyChanged = false;
     for (std::vector<db::models::ProfileExItem>::const_iterator rit = rows.begin();
          rit != rows.end(); ++rit) {
-        auto pit = exPos.find(rit->indexid);
+        std::unordered_map<std::string, std::size_t>::iterator pit =
+            exPos.find(rit->indexid);
         if (pit == exPos.end()) {
             // 受测行不在当前过滤/列表中（如筛选后隐藏）——查找失败不通知。
             Logger::write("[ProxyListPanel] refreshResultsFor: indexId not in list: "
@@ -330,7 +334,8 @@ void ProxyListPanel::refreshResultsFor(const std::vector<std::string>& indexIds)
         if (rowChanged || historyChanged) {
             anyChanged = true;
             // ItemChanged(item) 通知整行（含 history 列）重绘。
-            auto rit2 = rowPos.find(rit->indexid);
+            std::unordered_map<std::string, int>::iterator rit2 =
+                rowPos.find(rit->indexid);
             if (rit2 != rowPos.end()) {
                 model_->notifyTestResultChangedAtRow(rit2->second);
             }
@@ -411,37 +416,31 @@ void ProxyListPanel::rebuildVisibleProxies(bool preserveSort) {
     // of the filtered subset, so a full rebuildMaps() over 320k rows per
     // keystroke is unnecessary.
     model_->setDataWithoutRebuild(&proxies_, &exItems_);
+
     // Double-Reset workaround: Reset(N) alone may keep stale m_list entries
     // from a previous state in some wxWidgets versions, causing
     // getDataIndex(row) to return indices >= proxies_->size().
-    model_->Reset(0);
-    model_->Reset(static_cast<unsigned int>(proxies_.size()));
-    model_->detectIdOffset();
-
-    if (preserveSort) {
-        if (prevSort.direction != SortDirection::None) {
-            sortState_ = prevSort;
-            wxDataViewColumn* dvCol = resolveColumnByModel(sortState_.column);
-            if (dvCol != nullptr) {
-                dvCol->SetSortOrder(sortState_.direction == SortDirection::Asc);
-            }
-            model_->Resort();
-        } else {
-            sortState_.column = -1;
-            sortState_.direction = SortDirection::None;
-            wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
-            if (currentSort != nullptr) {
-                currentSort->UnsetAsSortKey();
-            }
-        }
+    // The column sort state must be applied BEFORE Reset so the view tree
+    // nodes are built with the matching sort order cache.
+    SortState targetSort;
+    if (preserveSort && prevSort.direction != SortDirection::None) {
+        targetSort = prevSort;
+    }
+    if (resetProxyModel(targetSort.column,
+                        targetSort.direction == SortDirection::Asc)) {
+        sortState_ = targetSort;
     } else {
         sortState_.column = -1;
         sortState_.direction = SortDirection::None;
-        wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
-        if (currentSort != nullptr) {
-            currentSort->UnsetAsSortKey();
-        }
     }
+}
+
+bool ProxyListPanel::resetProxyModel(int sortModelColumn, bool sortAscending) {
+    const bool sorted = ui::proxylist_sort::resetListModel(
+        listCtrl_, model_, static_cast<unsigned int>(proxies_.size()),
+        sortModelColumn, sortAscending);
+    model_->detectIdOffset();
+    return sorted;
 }
 
 // -------------------------------------------------------------------
@@ -590,20 +589,6 @@ void ProxyListPanel::applyProxiesMoved(const std::vector<std::string>& indexIds,
 // -------------------------------------------------------------------
 // Column header click handler + virtual model sorting
 // -------------------------------------------------------------------
-wxDataViewColumn* ProxyListPanel::resolveColumnByModel(int modelCol) const {
-    if (modelCol < 0) {
-        return nullptr;
-    }
-    const unsigned int count = listCtrl_->GetColumnCount();
-    for (unsigned int i = 0; i < count; ++i) {
-        wxDataViewColumn* col = listCtrl_->GetColumn(i);
-        if (col != nullptr && static_cast<int>(col->GetModelColumn()) == modelCol) {
-            return col;
-        }
-    }
-    return nullptr;
-}
-
 void ProxyListPanel::onColumnHeaderClick(wxDataViewEvent& event) {
     int col = event.GetColumn();
 
@@ -632,20 +617,21 @@ void ProxyListPanel::onColumnHeaderClick(wxDataViewEvent& event) {
     if (sortState_.direction != SortDirection::None) {
         // Set the sort indicator on the column and trigger re-sort.
         // The model's Compare() is called by the view during sorting.
-        wxDataViewColumn* dvCol = resolveColumnByModel(col);
-        if (dvCol) {
-            dvCol->SetSortOrder(sortState_.direction == SortDirection::Asc);
+        if (ui::proxylist_sort::applyViewSortColumn(
+                listCtrl_, sortState_.column,
+                sortState_.direction == SortDirection::Asc)) {
+            model_->Resort();
+        } else {
+            // Column cannot be resolved: fall back to unsorted identity order
+            // and rebuild the tree so its cached sort order matches.
+            sortState_.column = -1;
+            sortState_.direction = SortDirection::None;
+            resetProxyModel(-1, true);
         }
-        model_->Resort();
     } else {
-        // Clear sort — remove indicator and restore identity order
-        wxDataViewColumn* currentSort = listCtrl_->GetSortingColumn();
-        if (currentSort) {
-            currentSort->UnsetAsSortKey();
-        }
-        model_->Reset(0);
-        model_->Reset(static_cast<unsigned int>(proxies_.size()));
-        model_->detectIdOffset();
+        // Clear sort — remove indicator and restore identity order.
+        // Unset the column BEFORE Reset so the view tree is rebuilt unsorted.
+        resetProxyModel(-1, true);
     }
 
     Logger::write("[ProxyListPanel] Column header click done: col=" + std::to_string(sortState_.column)

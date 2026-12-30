@@ -76,7 +76,12 @@ private:
     void onBeginDrag(wxDataViewEvent& event);
     // Rebuild proxies_ from allProxies_ using the intersection of
     // currentSubId_ and lastSearchQuery_ (ASCII case-insensitive).
+    // The view sort column state is applied BEFORE the model Reset so the
+    // wxDataView tree branch sort-order cache stays in sync.
     void rebuildVisibleProxies(bool preserveSort);
+    // Reset model_ to proxies_.size() rows with the optional sort applied to
+    // the view first.  Returns true when the rows are sorted.
+    bool resetProxyModel(int sortModelColumn, bool sortAscending);
 
     void onContextMenu(wxDataViewEvent& event);
     void onTestProxy(wxCommandEvent& event);
@@ -91,12 +96,6 @@ private:
     void onProxyTestProgress(ProxyTestProgressEvent& event);
     void onProxyRowsUpdated(ProxyRowsUpdatedEvent& event);
     void onColumnHeaderClick(wxDataViewEvent& event);
-    // Resolve a model column index (as returned by wxDataViewEvent::GetColumn)
-    // to the actual wxDataViewColumn*, scanning visual positions.  This is
-    // required because wxDataViewEvent::GetColumn() yields the *model* column,
-    // while wxDataViewCtrl::GetColumn() expects a *visual* position; the two
-    // diverge once columns are reordered.
-    wxDataViewColumn* resolveColumnByModel(int modelCol) const;
     void onSelectionChanged(wxDataViewEvent& event);
     void onStandaloneProxyEvent(StandaloneProxyEvent& event);
     void onHistoryTimer(wxTimerEvent& event);
