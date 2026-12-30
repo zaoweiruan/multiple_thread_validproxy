@@ -3,7 +3,7 @@ title: "docs: Project Plans Tracker — global plan index and progress tracker"
 type: docs
 status: maintained
 date: 2026-05-11
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 # Project Plans Tracker
@@ -17,6 +17,7 @@ updated: 2026-12-29
 
 | 日期 | 类型 | 文档路径 | 说明 |
 |------|------|----------|------|
+| 2026-12-30 | bugfix | docs/bugfix/2026-12-30-Bugfix-WebDavCredentials-MissingWorktreeSecret-v1.0.md | **云端同步提示「WebDAV 凭据未配置」（worktree 缺 gitignored 凭据）** — 历史票据检索：docs/bugfix/INDEX/tracker 无独立修复票，Caura 无记录，相关约定见 `2026-11-13-Spec-WebDavCloudSync-v1.0` §5/§13；根因=当前 worktree 缺少 `resources/webdav_secret.inc`（主工作区存在 49 B），configure 生成空 blob → `WebDavCredentialsStore::load` 返回未配置；修复=复制已 provisioned 凭据到 worktree + 重新 configure/rebuild Debug 与 Release；验证=blob 长度 48 且 XOR+Base64 解码 usable（user_len=19/pass_len=16）、Debug 构建 EXIT 0、`CloudSyncTest` 25/25、Release 构建/package/`validproxy-cli -v` EXIT 0、`validproxy.exe`/`validproxy-cli.exe` 均含 blob（Release sha `E3D62E91…`/`74BE01D9…`）；未改源码无需重复 UI，GUI 点击复验待用户 | ✅ completed |
 | 2026-12-28 | plan | docs/plans/2026-12-28-Plan-ProxyListDragDrop-v1.0.md | **代理列表多选拖拽移动至其它订阅实施计划 v1.0** — Step 0 复制预设；Task 1 纯 C++ `ProxyDragDropPayload` + `ProxyDragDropTest`（文件型 SQLite 持久化/上限）；Task 2 10 条 i18n 文案键 + `ProxyMoveService` 独立写连接 + 共享写门禁 + 并发隔离测试；Task 3 `SubscriptionDropTarget`/模型映射/`rebuildDisplayList`/高亮/自动滚动/`prevWasAll` 确定性选区；Task 4 `ProxyListPanel` 搜索交集、`onBeginDrag` 数量提示、`applyProxiesMoved` 确定性选区/详情；Task 5 `MainFrame` 分状态动作表/`BusyCursor`/请求序号；Task 6 UI 验收与 AC-1..AC-11；对应 Spec v1.1（27 项评审发现已落文） |
 | 2026-12-28 | spec | docs/specs/2026-12-28-Spec-ProxyListDragDrop-v1.1.md | **代理列表多选拖拽移动至其它订阅 Spec v1.1** — 用户诉求：代理列表多选拖至订阅列表目标行移动 `ProfileItem.Subid`；方案=自定义 `SubscriptionDropTarget`（100% 行高、整行高亮、自动滚动、拒绝提示、繁忙前置判定）+ 自定义 MIME `application/x-validproxy-index-ids` + `ProxyMoveService` 独立 SQLite 写连接 + 共享写门禁 `dbWriteMutex_` + 分块 500 事务；刷新保留选中/搜索/排序并统一经模型接口（`idOffset_`）；`SubListLoadedEvent` 请求序号；10 条新增文案键；独立评审 27 项发现全部 Apply 落文（v1.0 评审） |
 | 2026-12-29 | impl | docs/specs/2026-12-28-Spec-ProxyListDragDrop-v1.1.md | **代理列表多选拖拽移动至其它订阅（已实现；人工视觉项待验收）** — Task 1–5 提交 `be95cfa`/`d59193e`/`45e9fd1`/`0e2fe68`/`fff7322`：载荷编解码+DOC 分块事务、`ProxyMoveService`+共享写门禁、10 条 i18n、`SubscriptionListModel` 映射与确定性刷新、`SubscriptionDropTarget`/`rebuildDisplayList`、`ProxyListPanel` ASCII 搜索交集+拖源+`applyProxiesMoved`、`MainFrame` 分状态动作表+请求序号；Task 6 新增 `tests/ui/TestProxyDragDrop.cpp`（`[proxydragdrop]`，真实鼠标拖拽覆盖单选移动/多选数量提示/同目标 MoveNone）；验证=`ProxyDragDropTest` 40/40、`I18nTest` 20/20、UI 套件 19/19（`UI_PROXYDRAGDROP` 11.04s、`UI_FLOATINGWIDGET` Disabled）、`gen-i18n -Check` 671 条、`build.bat`/`check-test-manifests`/`config-guard` OK；`build-and-test.bat` 仅步骤 4 基线既有 `check-ui-literals -Mode cjk` 24 处（未改动的 `SubitemUpdaterV2.cpp`/`SubscriptionParser.cpp`，HEAD 77cf3fc 已有）失败，步骤 5–7 已手工等价通过；**待人工验收**：悬停整行高亮/`InvalidTarget`/`EmptySubscription` 提示渲染、顶部/底部 5% 命中与 `FromDIP(24)` 自动滚动、外部普通文本拖入拒绝、任务队列繁忙无高亮+Warn 框、并发写门禁手动检查、详情面板刷新/清空视觉确认 | 🟡 implemented（人工视觉项待验收） |
