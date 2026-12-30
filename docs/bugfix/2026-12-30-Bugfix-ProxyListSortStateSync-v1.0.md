@@ -137,9 +137,14 @@ datavgen.cpp:1999 PutChildInSortOrder cond=m_branchData->sortOrder == window->Ge
 
 ## 7. Release 构建与发布校验
 
-修复提交后在 Debug UI 门禁之后执行 `cmake --preset release` → 构建 `validproxy`/`validproxy-cli` →
-`scripts/package-win7-release.ps1` → `bin/validproxy-cli.exe -v`；Release 构建后不再运行 UI 自动化。
-结果回填见本节末尾（由后续文档提交更新）。
+修复提交 `5ece26d` 后在 Debug UI 门禁之后执行 `cmake --preset release` → 构建 `validproxy`/`validproxy-cli`
+→ `scripts/package-win7-release.ps1` → `bin/validproxy-cli.exe -v`；Release 构建后未再运行 UI 自动化（DEV-PROCESS 规则 7）。
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| Release 配置/构建 | `cmake --preset release` + `cmake --build --preset release --target validproxy validproxy-cli --parallel 6` | EXIT 0 |
+| 发布打包校验 | `pwsh -NoProfile -File scripts/package-win7-release.ps1` | EXIT 0（仅系统 DLL；`validproxy.exe` 31,599,778 B / sha256 `23F27B4F06A5D127076CFAFB13A85012218D75843E14C506B07FFF16B37FA11B`；`validproxy-cli.exe` 10,075,313 B / sha256 `B4152D1A80B0AF6781AA274D2B80AD0F91705E85B06084F3DA1E27197202B4A9`） |
+| 版本信息 | `.\bin\validproxy-cli.exe -v` | EXIT 0，`Git tag: v1.6.4-20-g5ece26d`，`Git commit: 5ece26d`，`Runtime ABI: msvcrt (MSVCRT)` |
 
 ## 8. 预防与关联
 
