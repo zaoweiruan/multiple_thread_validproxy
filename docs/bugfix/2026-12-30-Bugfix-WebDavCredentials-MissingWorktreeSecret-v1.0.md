@@ -51,9 +51,9 @@ Release 产物点击「从云端同步订阅」时提示：
 | 云同步单测 | `tests\test_cloud_sync.exe --gtest_brief=1` | 25/25 PASS |
 | Release 构建 | `cmake --build --preset release --target validproxy validproxy-cli --parallel 6` | EXIT 0 |
 | 发布校验 | `pwsh -File scripts/package-win7-release.ps1` | EXIT 0（仅系统 DLL） |
-| 版本信息 | `bin\validproxy-cli.exe -v` | EXIT 0，`Git commit: e914d12`，`Runtime ABI: msvcrt` |
+| 版本信息 | `bin\validproxy-cli.exe -v` | EXIT 0，`Git commit: 75de59c`，`Runtime ABI: msvcrt` |
 | 凭据已内嵌 | 在 `bin/validproxy.exe` / `bin/validproxy-cli.exe` 中搜索 blob 字节（不打印值） | 均 `embedded_blob_present=True` |
-| Release 产物哈希 | `package-win7-release.ps1` | `validproxy.exe` SHA-256 `E3D62E91…367D5`；`validproxy-cli.exe` SHA-256 `74BE01D9…3368` |
+| Release 产物哈希 | `package-win7-release.ps1` | `validproxy.exe` SHA-256 `D31555B4…F755B`；`validproxy-cli.exe` SHA-256 `BFB9C409…956F` |
 
 未改业务源码，不需要重复 UI 自动化（按 DEV-PROCESS 规则 7）；GUI 云端同步的手动点击复验留给用户。
 
