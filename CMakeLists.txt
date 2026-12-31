@@ -860,6 +860,7 @@ if(wxWidgets_FOUND)
     add_executable(validproxy
         src/main_gui.cpp
         src/platform/ExitTlsGuard.cpp
+        src/platform/SingleInstance.cpp
         ${CORE_SOURCES}
         ${UI_SOURCES}
     )
@@ -1200,6 +1201,20 @@ if(VALIDPROXY_TOOLCHAIN STREQUAL "msvcrt-win32")
         FAIL_REGULAR_EXPRESSION "VIOLATION"
     )
 endif()
+
+# 全局单实例守护（GUI）：命名互斥体与 scope 清洗（Spec 2026-12-31 v1.0）。
+add_executable(test_single_instance
+    tests/test_single_instance.cpp
+    src/platform/SingleInstance.cpp)
+target_include_directories(test_single_instance PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_single_instance PRIVATE gtest_main gtest)
+set_target_properties(test_single_instance PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG ${VALIDPROXY_TEST_DIR}
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${VALIDPROXY_TEST_DIR}
+)
+add_test(NAME SingleInstanceTest COMMAND test_single_instance)
 
 # task-report-hover Task 1: task::TaskStats + TaskContext::addStats (header-only)
 add_executable(test_task_stats tests/test_task_stats.cpp)
@@ -2682,6 +2697,7 @@ if(wxWidgets_FOUND AND BUILD_UI_TESTS)
             tests/ui/TestLanguageMenu.cpp
             tests/ui/TestAutoTaskReport.cpp
             tests/ui/TestProxyDragDrop.cpp
+            tests/ui/TestSingleInstance.cpp
         )
         add_executable(UITests ${UI_FRAMEWORK_SOURCES} ${UI_TEST_SOURCES})
     # Static wx/Catch2 on msvcrt-win32 links the C++ runtime into the exe.
@@ -2742,6 +2758,8 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
         # 2026-12-29 代理多选拖拽移动至其它订阅（Spec 2026-12-28 v1.1）：
         # 自建沙箱 test/ui-sandbox-proxydragdrop，种子库取自共享沙箱。
         add_test(NAME UI_PROXYDRAGDROP COMMAND UITests "[proxydragdrop]")
+        # 2026-12-31 GUI 全局单例（Spec 2026-12-31 v1.0）：重复启动唤起已有窗口并退出。
+        add_test(NAME UI_SINGLEINSTANCE COMMAND UITests "[singleinstance]")
         set_tests_properties(UI_MAINWINDOW UI_SEARCH UI_CLEAR UI_CHAINPREVIEW PROPERTIES
             TIMEOUT 120
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -2801,6 +2819,10 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             FIXTURES_REQUIRED ui_sandbox
             TIMEOUT 300
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+        set_tests_properties(UI_SINGLEINSTANCE PROPERTIES
+            FIXTURES_REQUIRED ui_sandbox
+            TIMEOUT 120
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         # Point the UI tests at the actual GUI exe for THIS build (VALIDPROXY_BIN_DIR).
         # Default (non-isolated) = <repo>/bin/validproxy.exe, same as the built-in
         # fallback; isolated = <build>/out/bin/validproxy.exe.
@@ -2814,7 +2836,7 @@ add_test(NAME UI_BOTTOMVIEW COMMAND UITests "[bottomview]")
             UI_POOL UI_PORTCLOSE UI_EXITASSERT UI_CHAINPREVIEW UI_WINDOWSENSING
             UI_LAYOUTSENSING UI_BOTTOMVIEW UI_MENUACTION UI_POPUPGUARD
             UI_TASKLEDGER UI_TASKREPORTHOVER UI_TOOLBARREGION UI_LANGUAGEMENU
-            UI_AUTOTASKREPORT UI_PROXYDRAGDROP
+            UI_AUTOTASKREPORT UI_PROXYDRAGDROP UI_SINGLEINSTANCE
             UI_SANDBOX_PREP
             PROPERTIES ENVIRONMENT
                 "VALIDPROXY_APP_EXE=${_UI_APP_EXE};VALIDPROXY_APP_ROOT=${_UI_APP_ROOT}")

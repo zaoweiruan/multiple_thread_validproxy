@@ -28,6 +28,7 @@
 #include "version.h"
 #include "config/ConfigPathResolver.h"
 #include "config/ActiveConfigPath.h"
+#include "platform/SingleInstance.h"
 
 #include <wx/sizer.h>
 #include <wx/splitter.h>
@@ -144,7 +145,7 @@ wxEND_EVENT_TABLE()
 //  Construction / Destruction
 // -------------------------------------------------------------------
 MainFrame::MainFrame(const config::AppConfig& cfg, sqlite3* db)
-    : wxFrame(nullptr, wxID_ANY, "validproxy - Proxy Manager",
+    : wxFrame(nullptr, wxID_ANY, wxString(platform::kGuiMainWindowTitle),
               wxDefaultPosition, wxSize(1200, 800)),
       db_(db),
       config_(cfg)

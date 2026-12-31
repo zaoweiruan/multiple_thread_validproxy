@@ -24,6 +24,7 @@
 #include "SqlQuery.h"
 #include "config/StepRegistry.h"
 #include "platform/ExitTlsGuard.h"
+#include "platform/SingleInstance.h"
 
 #include <sqlite3.h>
 #include <windows.h>
@@ -398,6 +399,38 @@ int main(int argc, char* argv[]) {
                     fp = std::filesystem::path(exeDir) / fp;
                 }
                 configPath = fp.lexically_normal().string();
+            }
+        }
+    }
+
+    // Global single-instance guard (GUI only). Acquire before any logging,
+    // network, or database initialization; a duplicate instance only tries to
+    // restore the existing main window and exits. Tests isolate themselves via
+    // VALIDPROXY_INSTANCE_SCOPE so they never collide with a running production
+    // instance.
+    const std::wstring instanceScope = platform::guiInstanceMutexScopeFromEnvironment();
+    const std::wstring instanceMutexName = platform::makeGuiInstanceMutexName(instanceScope);
+    platform::SingleInstanceGuard instanceGuard;
+    {
+        const platform::SingleInstanceResult firstTry = instanceGuard.acquire(instanceMutexName);
+        if (firstTry == platform::SingleInstanceResult::Failed) {
+            return 1;
+        }
+        if (firstTry == platform::SingleInstanceResult::AlreadyRunning) {
+            if (platform::activateExistingGuiMainWindow(5000)) {
+                return 0;
+            }
+            // The original instance may have exited while we waited for its
+            // window; retry once and continue normal startup if we now own the
+            // mutex. If it still exists (e.g. another session or still
+            // starting), exit quietly as a duplicate.
+            const platform::SingleInstanceResult retry = instanceGuard.acquire(instanceMutexName);
+            if (retry == platform::SingleInstanceResult::Acquired) {
+                // fall through to normal startup
+            } else if (retry == platform::SingleInstanceResult::AlreadyRunning) {
+                return 0;
+            } else {
+                return 1;
             }
         }
     }

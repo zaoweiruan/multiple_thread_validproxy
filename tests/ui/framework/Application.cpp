@@ -117,6 +117,11 @@ bool AppProcess::start(const std::wstring& exePath, const std::wstring& configPa
     // may not have one. UI tests assert the tab/selection/dwell gates, so skip
     // only the foreground check in this process.
     ::SetEnvironmentVariableW(L"VALIDPROXY_UI_TEST", L"1");
+    // Isolate the GUI single-instance mutex per test-runner process so UI tests
+    // never collide with a production instance (or with another CTest suite).
+    const std::wstring instanceScope =
+        L"uitest-" + std::to_wstring(::GetCurrentProcessId());
+    ::SetEnvironmentVariableW(L"VALIDPROXY_INSTANCE_SCOPE", instanceScope.c_str());
 
     BOOL ok = ::CreateProcessW(nullptr,          // application name from cmdline
                                 buf.data(),       // mutable command line
@@ -177,6 +182,18 @@ bool AppProcess::running() const {
     DWORD code = 0;
     if (!::GetExitCodeProcess(pi_.hProcess, &code)) return false;
     return code == STILL_ACTIVE;
+}
+
+bool AppProcess::waitForExit(int timeoutMs, DWORD* exitCode) {
+    if (!pi_.hProcess) return false;
+    const DWORD waitMs = (timeoutMs < 0) ? INFINITE : static_cast<DWORD>(timeoutMs);
+    if (::WaitForSingleObject(pi_.hProcess, waitMs) != WAIT_OBJECT_0) return false;
+    if (exitCode != nullptr) {
+        DWORD code = 0;
+        if (!::GetExitCodeProcess(pi_.hProcess, &code)) return false;
+        *exitCode = code;
+    }
+    return true;
 }
 
 void AppProcess::terminate() {

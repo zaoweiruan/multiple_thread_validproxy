@@ -28,6 +28,9 @@ public:
     DWORD pid() const { return pi_.dwProcessId; }
     HWND mainWindow() const { return hwnd_; }
     bool running() const;
+    // Waits for the process to exit and returns its exit code when requested.
+    // Returns false on timeout (or when the process was never started).
+    bool waitForExit(int timeoutMs, DWORD* exitCode = nullptr);
     void terminate();                    // WM_CLOSE, then TerminateProcess fallback
 
     // Path of the file that captured the child's stdout/stderr (see start()).
